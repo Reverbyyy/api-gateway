@@ -1,0 +1,214 @@
+{
+  "name": "Gateway Control Plane",
+  "version": "1.0.0",
+  "description": "Dark-first design tokens for the api-gateway admin console. Components consume semantic roles; primitives are provided for tooling.",
+  "themes": {
+    "dark": {
+      "color": {
+        "bg": "#0C0F13",
+        "bg-subtle": "#0F1319",
+        "surface": "#12171E",
+        "surface-raised": "#181E27",
+        "surface-hover": "#1D2530",
+        "border": "#242D38",
+        "border-strong": "#34404D",
+        "text": "#E9EEF4",
+        "text-secondary": "#A7B3C0",
+        "text-muted": "#7D8A97",
+        "accent": "#FFB000",
+        "accent-hover": "#FFC23D",
+        "accent-solid": "#FFB000",
+        "accent-solid-hover": "#FFC23D",
+        "on-accent": "#1A1200",
+        "success": "#57D98A",
+        "success-bg": "#152721",
+        "warning": "#FFB000",
+        "warning-bg": "#292211",
+        "danger": "#FF6B6B",
+        "danger-bg": "#291A1E",
+        "info": "#6AC9E8",
+        "info-bg": "#17252D",
+        "focus": "#FFB000",
+        "selection": "rgba(255, 176, 0, 0.28)"
+      }
+    },
+    "light": {
+      "color": {
+        "bg": "#F6F7F9",
+        "bg-subtle": "#EFF2F6",
+        "surface": "#FFFFFF",
+        "surface-raised": "#F2F5F9",
+        "surface-hover": "#E9EEF4",
+        "border": "#DCE2E9",
+        "border-strong": "#C2CBD5",
+        "text": "#11171E",
+        "text-secondary": "#4A5866",
+        "text-muted": "#5F6C79",
+        "accent": "#8A4F00",
+        "accent-hover": "#6F3F00",
+        "accent-solid": "#F0A500",
+        "accent-solid-hover": "#FFB31A",
+        "on-accent": "#1A1200",
+        "success": "#146C3C",
+        "success-bg": "#E6F6EC",
+        "warning": "#8A4F00",
+        "warning-bg": "#FFF3D6",
+        "danger": "#B3261E",
+        "danger-bg": "#FDECEA",
+        "info": "#0B6E86",
+        "info-bg": "#E4F4F8",
+        "focus": "#8A4F00",
+        "selection": "rgba(240, 165, 0, 0.35)"
+      }
+    }
+  },
+  "typography": {
+    "family": {
+      "sans": "system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif",
+      "mono": "ui-monospace, 'Cascadia Code', 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace"
+    },
+    "scale": {
+      "display": {
+        "family": "mono",
+        "size": "32px",
+        "lineHeight": "38px",
+        "weight": 600,
+        "letterSpacing": "0.01em"
+      },
+      "h1": {
+        "family": "mono",
+        "size": "24px",
+        "lineHeight": "30px",
+        "weight": 600,
+        "letterSpacing": "0.01em"
+      },
+      "h2": {
+        "family": "mono",
+        "size": "18px",
+        "lineHeight": "24px",
+        "weight": 600,
+        "letterSpacing": "0.01em"
+      },
+      "body": {
+        "family": "sans",
+        "size": "14px",
+        "lineHeight": "22px",
+        "weight": 400
+      },
+      "small": {
+        "family": "sans",
+        "size": "12px",
+        "lineHeight": "18px",
+        "weight": 400
+      },
+      "micro": {
+        "family": "mono",
+        "size": "11px",
+        "lineHeight": "16px",
+        "weight": 500,
+        "letterSpacing": "0.08em",
+        "textTransform": "uppercase"
+      },
+      "data": {
+        "family": "mono",
+        "size": "13px",
+        "lineHeight": "20px",
+        "weight": 400,
+        "fontVariantNumeric": "tabular-nums"
+      }
+    }
+  },
+  "space": {
+    "1": "4px",
+    "2": "8px",
+    "3": "12px",
+    "4": "16px",
+    "5": "24px",
+    "6": "32px",
+    "7": "48px",
+    "8": "64px"
+  },
+  "layout": {
+    "topbarHeight": "56px",
+    "railWidth": "220px",
+    "contentMaxWidth": "1160px",
+    "controlHeight": "36px",
+    "touchTarget": "44px",
+    "tableRowHeight": "44px"
+  },
+  "radius": {
+    "xs": "2px",
+    "sm": "4px",
+    "md": "6px",
+    "lg": "8px",
+    "pill": "999px"
+  },
+  "border": {
+    "hairline": "1px",
+    "rail": "3px"
+  },
+  "shadow": {
+    "overlay": {
+      "dark": "0 16px 40px rgba(0, 0, 0, 0.45)",
+      "light": "0 16px 40px rgba(17, 23, 30, 0.18)"
+    },
+    "focus": "0 0 0 2px var(--bg), 0 0 0 4px var(--focus)"
+  },
+  "motion": {
+    "duration": {
+      "fast": "120ms",
+      "base": "180ms",
+      "slow": "240ms"
+    },
+    "easing": {
+      "standard": "cubic-bezier(0.2, 0.8, 0.2, 1)"
+    }
+  },
+  "breakpoint": {
+    "sm": "560px",
+    "md": "760px",
+    "lg": "980px",
+    "xl": "1100px"
+  },
+  "zIndex": {
+    "base": 0,
+    "sticky": 100,
+    "overlay": 200,
+    "toast": 300,
+    "skip": 400
+  },
+  "primitive": {
+    "graphite": {
+      "950": "#0C0F13",
+      "900": "#0F1319",
+      "850": "#12171E",
+      "800": "#181E27",
+      "750": "#1D2530",
+      "700": "#242D38",
+      "600": "#34404D"
+    },
+    "gray": {
+      "400": "#7D8A97",
+      "300": "#A7B3C0",
+      "100": "#E9EEF4"
+    },
+    "amber": {
+      "400": "#FFC23D",
+      "500": "#FFB000",
+      "700": "#8A4F00",
+      "800": "#6F3F00"
+    },
+    "green": {
+      "400": "#57D98A",
+      "700": "#146C3C"
+    },
+    "red": {
+      "400": "#FF6B6B",
+      "700": "#B3261E"
+    },
+    "cyan": {
+      "400": "#6AC9E8",
+      "700": "#0B6E86"
+    }
+  }
+}

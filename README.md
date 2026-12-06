@@ -269,6 +269,20 @@ Responses include `X-Cache`, `X-Upstream`, `X-Proxy-Latency-MS`, and `X-Request-
 
 ---
 
+## 🎨 Design system
+
+The repository ships a dark-first visual system for the future admin console:
+
+| File | Purpose |
+|------|---------|
+| [`DESIGN.md`](DESIGN.md) | Principles, foundations, component specs, accessibility, and anti-slop guardrails |
+| [`design-tokens.json`](design-tokens.json) | Semantic tokens for both the dark and light themes |
+| [`design-preview.html`](design-preview.html) | Self-contained interactive reference — open it directly in a browser, no build step |
+
+The preview includes live theme switching, token readouts, and working component demos. It uses representative gateway data and is not wired to a running instance. Both themes pass WCAG AA (lowest text pair 5.01:1).
+
+---
+
 ## 📄 License
 
 MIT — see [LICENSE](LICENSE).

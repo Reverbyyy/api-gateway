@@ -1,83 +1,197 @@
-<h1 align="center">Hi, I'm Reverbyyy 👋</h1>
+# api-gateway
 
-<p align="center">
-  <b>Builder · Backend Engineer · Open Source Contributor</b><br>
-  Crafting reliable, scalable systems — one line of code at a time.
-</p>
-
----
-
-<p align="center">
-  <a href="https://github.com/Reverbyyy?tab=repositories&q=&type=&language=python&sort="><img src="https://img.shields.io/github/languages/top/Reverbyyy/api-gateway?color=blue&label=Top%20Language&style=for-the-badge" /></a>
-  <a href="https://github.com/Reverbyyy?tab=repositories"><img src="https://img.shields.io/github/repo-size/Reverbyyy/api-gateway?color=green&label=Repo%20Size&style=for-the-badge" /></a>
-  <a href="https://github.com/Reverbyyy/api-gateway"><img src="https://img.shields.io/github/stars/Reverbyyy/api-gateway?color=yellow&label=Stars&style=for-the-badge" /></a>
-</p>
-
----
-
-## 🚀 Projects
-
-### [api-gateway](https://github.com/Reverbyyy/api-gateway) ⭐ Featured
 > Async HTTP reverse proxy / API gateway with load balancing, response caching, JWT authentication, and rate limiting.
 
-- ⚖️ Round-robin, least-connections & random load balancing
-- 🗄️ In-memory TTL cache with LRU eviction
-- 🔐 JWT authentication with exempt paths
-- 🚦 Per-client token bucket rate limiting
-- 🐳 Docker & Docker Compose ready
-- 🧪 17 tests passing, CI on Python 3.9–3.13
-
-<p align="center">
-  <a href="https://github.com/Reverbyyy/api-gateway"><img src="https://img.shields.io/badge/View%20on%20GitHub-100000?style=for-the-badge&logo=github&logoColor=white" /></a>
-</p>
+[![CI](https://github.com/Reverbyyy/api-gateway/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Reverbyyy/api-gateway/actions/workflows/ci.yml)
+[![PyPI](https://badge.fury.io/py/api-gateway.svg)](https://pypi.org/project/api-gateway/)
+[![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/downloads/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Code style: ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
+[![Tests: 17 passing](https://img.shields.io/badge/tests-17%20passing-brightgreen.svg)](https://github.com/Reverbyyy/api-gateway/actions)
 
 ---
 
-### [ClashAI](https://github.com/Reverbyyy/ClashAI)
-> An AI deep learning model that learns how to play Clash Royale — starts from imitation learning on professional replays and improves with self-play reinforcement learning.
+## ✨ Features
 
-- 🤖 Trains a Clash Royale agent (X-Bow / icebow control deck)
-- 📊 Observation contract, imitation dataset, PPO trainer, and evaluation pipeline
-- 🎮 Built on RoyaleSim / RoyaleGym simulator
-- 🐍 Python
-
-<p align="center">
-  <a href="https://github.com/Reverbyyy/ClashAI"><img src="https://img.shields.io/badge/View%20on%20GitHub-100000?style=for-the-badge&logo=github&logoColor=white" /></a>
-</p>
+| Feature | Description |
+|---------|-------------|
+| ⚖️ **Load balancing** | Round-robin, least-connections, or random selection across multiple upstreams |
+| 🗄️ **Response caching** | In-memory TTL cache with LRU eviction for cacheable GET responses |
+| 🔐 **JWT authentication** | `Authorization: Bearer <token>` validation with configurable exempt paths |
+| 🚦 **Request throttling** | Per-client token bucket rate limiting (keyed by API key or client IP) |
+| 🛡️ **Resilience** | Timeouts, 502/504 error mapping, `X-Forwarded-*` headers |
 
 ---
 
-## 🛠️ Tech Stack
+## 🚀 Quick start
 
-<p align="center">
-  <img src="https://img.shields.io/badge/Python-3776AB?style=for-the-badge&logo=python&logoColor=white" />
-  <img src="https://img.shields.io/badge/aiohttp-3776AB?style=for-the-badge&logo=python&logoColor=white" />
-  <img src="https://img.shields.io/badge/Docker-2496ED?style=for-the-badge&logo=docker&logoColor=white" />
-  <img src="https://img.shields.io/badge/GitHub%20Actions-2088FF?style=for-the-badge&logo=github-actions&logoColor=white" />
-  <img src="https://img.shields.io/badge/PyJWT-000000?style=for-the-badge&logo=jsonwebtokens&logoColor=white" />
-  <img src="https://img.shields.io/badge/Pytest-0A9EDC?style=for-the-badge&logo=pytest&logoColor=white" />
-  <img src="https://img.shields.io/badge/Reinforcement%20Learning-FF6B6B?style=for-the-badge&logo=python&logoColor=white" />
-</p>
+### 1. Clone & install
+
+```bash
+git clone https://github.com/Reverbyyy/api-gateway.git
+cd api-gateway
+
+python -m venv .venv
+# Windows:
+.venv\Scripts\activate
+# macOS / Linux:
+source .venv/bin/activate
+
+pip install -e ".[dev]"
+```
+
+### 2. Run the gateway
+
+```bash
+# Start the sample upstream (echoes request info)
+python examples/upstream.py   # listens on :9001
+
+# In another terminal, start the gateway
+python -m gateway.main        # listens on :8080
+```
+
+### 3. Test it
+
+```bash
+# Health check (no auth required)
+curl -i http://localhost:8080/health
+
+# Proxied request with JWT
+curl -i http://localhost:8080/api/users \
+  -H "Authorization: Bearer <YOUR_JWT_TOKEN>"
+```
 
 ---
 
-## 📊 GitHub Stats
+## 🏗️ Architecture
 
-<p align="center">
-  <img src="https://github-readme-stats.vercel.app/api?username=Reverbyyy&show_icons=true&theme=tokyonight&hide_border=true" alt="Reverbyyy's GitHub stats" />
-  <img src="https://github-readme-stats.vercel.app/api/top-langs/?username=Reverbyyy&layout=compact&theme=tokyonight&hide_border=true" alt="Top languages" />
-</p>
+```
+Client ──► Gateway ──┬─► Upstream A (round-robin)
+                     ├─► Upstream B
+                     └─► Upstream C
 
----
-
-## 🤝 Let's Connect
-
-<p align="center">
-  <a href="https://github.com/Reverbyyy"><img src="https://img.shields.io/badge/GitHub-181717?style=for-the-badge&logo=github&logoColor=white" /></a>
-</p>
+Middleware (outer → inner):
+  Throttling → JWT Auth → Proxy Handler (cache → balance → forward)
+```
 
 ---
 
-<p align="center">
-  <i>Thanks for visiting my profile! ⭐ Feel free to explore my repositories.</i>
-</p>
+## ⚙️ Configuration
+
+All settings are configurable via environment variables:
+
+| Variable | Default | Meaning |
+|----------|---------|---------|
+| `HOST` | `0.0.0.0` | Bind address |
+| `PORT` | `8080` | Bind port |
+| `UPSTREAMS` | `http://127.0.0.1:9001` | Comma-separated backend URLs |
+| `LB_STRATEGY` | `round_robin` | `round_robin`, `least_connections`, or `random` |
+| `JWT_SECRET` | `change-me-in-production` | HMAC secret for token validation |
+| `JWT_ALGORITHM` | `HS256` | JWT algorithm |
+| `JWT_REQUIRED` | `true` | Enforce authentication globally |
+| `JWT_EXEMPT_PATHS` | `/health,/ready,/docs` | Paths that skip auth |
+| `CACHE_ENABLED` | `true` | Enable response caching |
+| `CACHE_TTL` | `60` | Cache TTL in seconds |
+| `CACHE_MAX_SIZE` | `1000` | Max cached responses (LRU eviction) |
+| `THROTTLE_ENABLED` | `true` | Enable rate limiting |
+| `THROTTLE_REQUESTS` | `100` | Requests per window |
+| `THROTTLE_WINDOW` | `60` | Window in seconds |
+| `THROTTLE_KEY_HEADER` | `X-API-Key` | Header used to identify clients |
+| `REQUEST_TIMEOUT` | `30` | Upstream timeout (seconds) |
+| `LOG_LEVEL` | `INFO` | Logging level |
+
+---
+
+## 🐳 Docker
+
+```bash
+docker compose up --build
+```
+
+The gateway is available at `http://localhost:8080`, proxying to the sample upstream at `:9001`.
+
+---
+
+## 🛠️ Development
+
+Use the provided `Makefile` for common tasks:
+
+```bash
+make install   # install package + dev dependencies
+make lint      # run ruff lint
+make format    # auto-format code
+make test      # run pytest suite
+make ci        # run lint + format check + tests
+make run       # start the gateway
+make run-upstream  # start the sample upstream
+make clean     # remove cache and build artifacts
+```
+
+Or run commands directly:
+
+```bash
+pip install -e ".[dev]"
+pytest -v
+ruff check gateway tests
+ruff format gateway tests
+```
+
+---
+
+## 🧪 Testing
+
+```bash
+pytest
+```
+
+**17 tests passing** across auth, cache, load balancing, proxy, and throttle modules.
+
+CI runs on every push and pull request across Python 3.9–3.13 via GitHub Actions.
+
+---
+
+## 📖 Examples
+
+### Generate and use a JWT
+
+```bash
+python - <<'EOF'
+import jwt
+token = jwt.encode({"sub": "alice", "role": "admin"}, "dev-secret-change-me", algorithm="HS256")
+print(token)
+EOF
+
+curl -i http://localhost:8080/api/users \
+  -H "Authorization: Bearer <PASTE_TOKEN>"
+```
+
+### Observe caching and load balancing
+
+```bash
+# Cache miss → upstream
+curl -i http://localhost:8080/api/data
+
+# Cache hit → served from gateway cache
+curl -i http://localhost:8080/api/data
+```
+
+Responses include `X-Cache`, `X-Upstream`, and `X-Proxy-Latency-MS` headers.
+
+---
+
+## 📄 License
+
+MIT — see [LICENSE](LICENSE).
+
+---
+
+## 🤝 Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for how to submit pull requests, and
+[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) for our community standards.
+
+---
+
+<div align="center">
+  <b>api-gateway</b> — built with <a href="https://docs.aiohttp.org/">aiohttp</a>
+</div>

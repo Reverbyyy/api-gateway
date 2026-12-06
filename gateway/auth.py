@@ -10,9 +10,14 @@ from .config import Config
 
 Handler = Callable[[web.Request], object]
 
-# Typed keys for per-request storage (aiohttp recommendation).
-request_user_key = web.RequestKey("user", dict)
-request_authenticated_at_key = web.RequestKey("authenticated_at", float)
+# Typed keys for per-request storage (aiohttp 3.14+). aiohttp 3.13 is the
+# newest release available on Python 3.9, so fall back to plain mapping keys.
+if hasattr(web, "RequestKey"):
+    request_user_key = web.RequestKey("user", dict)
+    request_authenticated_at_key = web.RequestKey("authenticated_at", float)
+else:  # pragma: no cover - exercised on Python 3.9 with aiohttp 3.13
+    request_user_key = "user"
+    request_authenticated_at_key = "authenticated_at"
 
 __all__ = ["jwt_middleware", "request_user_key", "request_authenticated_at_key"]
 

@@ -38,18 +38,24 @@ def test_remaining_reports_available_tokens():
     assert throttler.remaining("a") == 1
 
 
-def test_prune_drops_idle_buckets():
+def test_prune_drops_idle_buckets(monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
     throttler = Throttler(requests=1, window=1.0, prune_every=10, max_idle=0.0)
     throttler.allow("a")
     throttler.allow("b")
     assert len(throttler) == 2
+    clock[0] += 1.0
     removed = throttler.prune(max_idle=0.0)
     assert removed == 2
     assert len(throttler) == 0
 
 
-def test_allow_prunes_automatically():
+def test_allow_prunes_automatically(monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
     throttler = Throttler(requests=1, window=1.0, prune_every=2, max_idle=0.0)
     throttler.allow("a")
+    clock[0] += 1.0
     throttler.allow("b")  # the second call triggers prune
-    assert len(throttler) == 0
+    assert len(throttler) == 1

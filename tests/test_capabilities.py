@@ -133,6 +133,39 @@ async def test_throttle_rejects_over_budget_and_isolates_keys(aiohttp_client):
         assert other.headers["X-RateLimit-Remaining"] == "1"
 
 
+async def test_throttle_identity_binds_to_verified_jwt(aiohttp_client):
+    async def origin(_request):
+        return web.json_response({"ok": True})
+
+    async with _upstream(origin) as upstream:
+        config = _config(
+            upstream,
+            throttle_enabled=True,
+            throttle_requests=2,
+            throttle_window=60.0,
+        )
+        client = await aiohttp_client(build_app(config))
+
+        alice = {**_auth("alice"), "X-API-Key": "key-a"}
+        assert (await client.get("/api/orders", headers=alice)).status == 200
+        assert (await client.get("/api/orders", headers=alice)).status == 200
+
+        # Rotating a client-controlled header must not reset the budget.
+        rotated = await client.get(
+            "/api/orders",
+            headers={**_auth("alice"), "X-API-Key": "rotated"},
+        )
+        assert rotated.status == 429
+
+        # Two principals sharing an API-key header still get separate budgets.
+        bob = await client.get(
+            "/api/orders",
+            headers={**_auth("bob"), "X-API-Key": "key-a"},
+        )
+        assert bob.status == 200
+        assert bob.headers["X-RateLimit-Remaining"] == "1"
+
+
 async def test_admin_token_guards_routes_without_jwt(aiohttp_client):
     async def origin(_request):
         return web.json_response({"ok": True})

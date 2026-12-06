@@ -162,13 +162,22 @@ class ProxyHandler:
                 )
 
         # --- 2. Cache lookup ---
+        # Cache isolation follows the same explicit identity used for sticky
+        # balancing: bearer token first, then the configured API-key header.
+        identity = (
+            request.headers.get("Authorization")
+            or request.headers.get(self._config.throttle_key_header)
+            or ""
+        )
         cache_key: str | None = None
         if (
             self._cache is not None
             and self._config.cache_enabled
             and request.method in self._config.cacheable_methods
         ):
-            cache_key = self._cache.make_key(request.method, str(request.url), request.headers)
+            cache_key = self._cache.make_key(
+                request.method, str(request.url), request.headers, identity
+            )
             entry = self._cache.get(cache_key)
             latency = time.monotonic() - start
             if entry is not None:
@@ -186,12 +195,7 @@ class ProxyHandler:
 
         headers = client_headers(request, request_id, self._config.request_id_header)
         # Sticky key for consistent-hash balancing: identity first, then IP.
-        sticky = (
-            request.headers.get("Authorization")
-            or request.headers.get(self._config.throttle_key_header)
-            or request.remote
-            or ""
-        )
+        sticky = identity or request.remote or ""
         response = await self._forward(request, request_id, body, headers, cache_key, start, sticky)
         response.headers.update(throttle_headers)
         return response

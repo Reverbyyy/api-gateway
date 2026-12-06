@@ -1,4 +1,4 @@
-.PHONY: install test lint format clean run
+.PHONY: install test eval lint format clean run
 
 # Python interpreter
 PY ?= python
@@ -11,6 +11,10 @@ install:
 # Run the test suite
 test:
 	$(PY) -m pytest -v
+
+# Run the end-to-end capability evals
+eval:
+	$(PY) -m pytest -m capability -v
 
 # Lint the codebase
 lint:

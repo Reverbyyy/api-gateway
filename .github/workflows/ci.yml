@@ -32,6 +32,10 @@ jobs:
           ruff check gateway tests
           ruff format --check gateway tests
 
-      - name: Run tests (pytest)
+      - name: Run capability evals
         run: |
-          pytest -v
+          pytest -m capability -v
+
+      - name: Run regression tests
+        run: |
+          pytest -m "not capability" -v

@@ -62,12 +62,16 @@ update the README, `DESIGN.md`, or docstrings when the contract changes.
 ### 5. Run the checks
 
 ```bash
+# Fast capability gate:
+make eval
+
 # Everything CI runs:
 make ci
 
 # Or run the steps directly:
 ruff check gateway tests
 ruff format --check gateway tests
+pytest -m capability -v
 pytest -v
 ```
 

@@ -34,23 +34,26 @@ class ResponseCache:
         self._store: dict[str, CacheEntry] = {}
         self._order: list[str] = []
 
-    def make_key(self, method: str, url: str, headers) -> str:
+    def make_key(self, method: str, url: str, headers, identity: str = "") -> str:
         """Build a deterministic cache key from request properties.
 
         Only a small set of request headers that can vary the response
-        (e.g. ``Accept-Encoding``) participate in the key. The
-        ``Authorization`` header is folded in as a digest so responses for
-        one identity can never be served to another.
+        (e.g. ``Accept-Encoding``) participate in the key. The client
+        identity is folded in as a digest so responses for one client can
+        never be served to another. It defaults to the ``Authorization``
+        header; callers that identify clients with another header (for
+        example a configured API key) should pass it explicitly.
         """
         vary = []
         for name in ("Accept-Encoding", "Accept-Language"):
             value = headers.get(name)
             if value:
                 vary.append(f"{name}:{value}")
-        authorization = headers.get("Authorization")
-        if authorization:
-            digest = hashlib.sha256(authorization.encode()).hexdigest()
-            vary.append(f"Authorization:{digest}")
+        if not identity:
+            identity = headers.get("Authorization", "")
+        if identity:
+            digest = hashlib.sha256(identity.encode()).hexdigest()
+            vary.append(f"Identity:{digest}")
         payload = f"{method.upper()}|{url}|{'|'.join(vary)}"
         return hashlib.sha256(payload.encode()).hexdigest()
 

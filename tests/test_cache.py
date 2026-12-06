@@ -52,3 +52,22 @@ def test_cache_key_stable_for_same_authorization():
     assert cache.make_key("GET", url, {"Authorization": "Bearer same"}) == cache.make_key(
         "GET", url, {"Authorization": "Bearer same"}
     )
+
+
+def test_cache_key_separates_explicit_identity():
+    cache = ResponseCache(ttl=60, max_size=10)
+    url = "http://gateway/private"
+    key_a = cache.make_key("GET", url, {}, identity="key-a")
+    key_b = cache.make_key("GET", url, {}, identity="key-b")
+    anonymous = cache.make_key("GET", url, {})
+    assert key_a != key_b
+    assert key_a != anonymous
+    assert key_b != anonymous
+
+
+def test_cache_key_identity_defaults_to_authorization():
+    cache = ResponseCache(ttl=60, max_size=10)
+    url = "http://gateway/x"
+    assert cache.make_key("GET", url, {"Authorization": "Bearer user-a"}) == cache.make_key(
+        "GET", url, {}, identity="Bearer user-a"
+    )

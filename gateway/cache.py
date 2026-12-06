@@ -79,3 +79,12 @@ class ResponseCache:
     def clear(self) -> None:
         self._store.clear()
         self._order.clear()
+
+    def stats(self) -> dict:
+        """Return a JSON-serialisable snapshot of cache state."""
+        return {
+            "size": len(self._store),
+            "max_size": self.max_size,
+            "ttl": self.ttl,
+            "order": len(self._order),
+        }

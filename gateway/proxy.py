@@ -2,13 +2,15 @@ from __future__ import annotations
 
 import asyncio
 import time
-from typing import Optional
+import uuid
+from typing import List, Optional
 
 from aiohttp import ClientError, ClientSession, ClientTimeout, web
 
-from ._keys import app_session_key
+from ._keys import app_health_key, app_metrics_key, app_session_key
 from .cache import CacheEntry, ResponseCache
-from .config import Config
+from .config import Config, Upstream
+from .health import HealthRegistry
 from .load_balancer import LeastConnectionsLoadBalancer, LoadBalancer
 from .throttle import Throttler
 
@@ -32,13 +34,17 @@ HOP_BY_HOP_HEADERS = frozenset(
 )
 
 
-def client_headers(request: web.Request) -> dict[str, str]:
+def client_headers(
+    request: web.Request,
+    request_id: Optional[str] = None,
+    request_id_header: str = "X-Request-ID",
+) -> dict[str, str]:
     """Build the header map forwarded to the upstream server."""
-    headers: dict[str, str] = {}
-    for name, value in request.headers.items():
-        if name.lower() in HOP_BY_HOP_HEADERS:
-            continue
-        headers[name] = value
+    headers: dict[str, str] = {
+        name: value
+        for name, value in request.headers.items()
+        if name.lower() not in HOP_BY_HOP_HEADERS
+    }
 
     remote = request.remote or ""
     forwarded_for = request.headers.get("X-Forwarded-For")
@@ -46,11 +52,17 @@ def client_headers(request: web.Request) -> dict[str, str]:
     headers["X-Forwarded-Proto"] = request.url.scheme
     headers["X-Forwarded-Host"] = request.host
     headers["Via"] = "1.1 api-gateway"
+
+    if request_id is not None:
+        # Replace any client-supplied trace id with the gateway's value.
+        target = request_id_header.lower()
+        headers = {k: v for k, v in headers.items() if k.lower() != target}
+        headers[request_id_header] = request_id
     return headers
 
 
 class ProxyHandler:
-    """Core reverse-proxy logic: throttle, cache, balance, forward."""
+    """Core reverse-proxy logic: throttle, cache, balance, forward, retry."""
 
     def __init__(
         self,
@@ -65,13 +77,60 @@ class ProxyHandler:
         self._lb = load_balancer
         self._cache = cache
         self._throttler = throttler
+        self._metrics: Metrics = app[app_metrics_key]
+        self._health: HealthRegistry = app[app_health_key]
 
     @property
     def _session(self) -> ClientSession:
         return self._app[app_session_key]
 
+    # -- helpers ---------------------------------------------------------
+
+    def _resolve_request_id(self, request: web.Request) -> str:
+        incoming = request.headers.get(self._config.request_id_header)
+        if incoming:
+            return incoming.strip()[:128] or uuid.uuid4().hex
+        return uuid.uuid4().hex
+
+    def _select_upstream(self, exclude: List[str]) -> Optional[Upstream]:
+        """Pick a healthy upstream, preferring ones not already tried."""
+        upstreams = self._config.upstreams
+        if not upstreams:
+            return None
+        candidates = [u for u in upstreams if str(u.url) not in exclude] or list(upstreams)
+        if self._health.enabled:
+            healthy = [u for u in candidates if self._health.is_available(str(u.url))]
+            if not healthy:
+                # Every circuit is open: do not hammer failing backends.
+                return None
+            candidates = healthy
+        return self._lb.select(candidates)
+
+    def _is_retryable(self, method: str) -> bool:
+        allowed = {m.upper() for m in self._config.retry_methods}
+        return self._config.retry_attempts > 0 and method.upper() in allowed
+
+    async def _backoff(self, attempt_index: int) -> None:
+        delay = max(0.0, self._config.retry_backoff) * (2**attempt_index)
+        if delay > 0:
+            await asyncio.sleep(delay)
+
+    def _release(self, upstream: Optional[Upstream]) -> None:
+        if upstream is not None and isinstance(self._lb, LeastConnectionsLoadBalancer):
+            self._lb.release(str(upstream.url))
+
+    def _tag(
+        self, response: web.StreamResponse, request_id: str, latency: float
+    ) -> web.StreamResponse:
+        response.headers[self._config.request_id_header] = request_id
+        response.headers["X-Proxy-Latency-MS"] = str(int(latency * 1000))
+        return response
+
+    # -- request flow ----------------------------------------------------
+
     async def handle(self, request: web.Request) -> web.StreamResponse:
         start = time.monotonic()
+        request_id = self._resolve_request_id(request)
 
         # --- 1. Throttling (fail fast before auth/upstream work) ---
         if self._throttler is not None and self._config.throttle_enabled:
@@ -82,11 +141,16 @@ class ProxyHandler:
             )
             allowed, retry_after = self._throttler.allow(key)
             if not allowed:
-                return web.json_response(
-                    {"error": "rate limit exceeded", "retry_after": retry_after},
+                self._metrics.observe_request(429, time.monotonic() - start)
+                response = web.json_response(
+                    {"error": "rate limit exceeded", "request_id": request_id},
                     status=429,
-                    headers={"Retry-After": str(max(1, int(retry_after) + 1))},
+                    headers={
+                        "Retry-After": str(max(1, int(retry_after) + 1)),
+                        self._config.request_id_header: request_id,
+                    },
                 )
+                return response
 
         # --- 2. Cache lookup ---
         cache_key: Optional[str] = None
@@ -99,76 +163,160 @@ class ProxyHandler:
                 request.method, str(request.url), request.headers
             )
             entry = self._cache.get(cache_key)
+            latency = time.monotonic() - start
             if entry is not None:
-                return self._cached_response(entry)
+                self._metrics.record_cache(True)
+                self._metrics.observe_request(entry.status, latency)
+                return self._tag(self._cached_response(entry), request_id, latency)
+            self._metrics.record_cache(False)
 
-        # --- 3. Upstream selection ---
-        upstream = self._lb.select(self._config.upstreams)
-        if upstream is None:
-            return web.json_response({"error": "no upstream available"}, status=503)
+        # Buffer the body once so retried requests reuse the same payload.
+        body: Optional[bytes] = None
+        if request.method not in ("GET", "HEAD"):
+            body = await request.read()
 
-        target_url = str(upstream.url).rstrip("/") + str(request.rel_url)
-        try:
-            resp = await self._session.request(
-                method=request.method,
-                url=target_url,
-                headers=client_headers(request),
-                data=await request.read()
-                if request.method not in ("GET", "HEAD")
-                else None,
-                timeout=ClientTimeout(total=self._config.request_timeout),
-                allow_redirects=False,
-            )
-            body = await resp.read()
+        headers = client_headers(request, request_id, self._config.request_id_header)
+        return await self._forward(request, request_id, body, headers, cache_key, start)
 
-            response_headers = {
-                k: v
-                for k, v in resp.headers.items()
-                if k.lower() not in HOP_BY_HOP_HEADERS
-            }
+    async def _forward(
+        self,
+        request: web.Request,
+        request_id: str,
+        body: Optional[bytes],
+        headers: dict[str, str],
+        cache_key: Optional[str],
+        start: float,
+    ) -> web.StreamResponse:
+        config = self._config
+        retryable = self._is_retryable(request.method)
+        max_attempts = 1 + (config.retry_attempts if retryable else 0)
+        tried: List[str] = []
+        last_status = 0
+        last_timed_out = False
 
-            # --- 4. Cache store (cacheable GET responses only) ---
-            if (
-                cache_key is not None
-                and self._cache is not None
-                and resp.status == 200
-                and request.method == "GET"
-            ):
-                cache_control = response_headers.get("Cache-Control", "")
-                if not any(
-                    directive in cache_control
-                    for directive in ("no-store", "private", "no-cache")
-                ):
-                    entry = CacheEntry(
-                        status=resp.status,
-                        headers=response_headers,
-                        body=body,
-                        expires_at=time.monotonic() + self._config.cache_ttl,
-                    )
-                    self._cache.set(cache_key, entry)
+        for attempt in range(max_attempts):
+            if attempt > 0:
+                self._metrics.record_retry()
+                await self._backoff(attempt - 1)
 
-            # --- 5. Downstream response ---
-            response = web.Response(
+            upstream = self._select_upstream(exclude=tried)
+            if upstream is None:
+                break
+            tried.append(str(upstream.url))
+            target_url = str(upstream.url).rstrip("/") + str(request.rel_url)
+
+            try:
+                resp = await self._session.request(
+                    method=request.method,
+                    url=target_url,
+                    headers=headers,
+                    data=body,
+                    timeout=ClientTimeout(total=config.request_timeout),
+                    allow_redirects=False,
+                )
+                resp_body = await resp.read()
+            except asyncio.TimeoutError:
+                self._health.record_failure(str(upstream.url))
+                self._metrics.record_upstream_error()
+                last_status, last_timed_out = 504, True
+                self._release(upstream)
+                continue
+            except ClientError:
+                self._health.record_failure(str(upstream.url))
+                self._metrics.record_upstream_error()
+                last_status, last_timed_out = 502, False
+                self._release(upstream)
+                continue
+            except Exception:  # noqa: BLE001 - gateway must never crash on bad upstream
+                self._health.record_failure(str(upstream.url))
+                self._metrics.record_upstream_error()
+                last_status, last_timed_out = 502, False
+                self._release(upstream)
+                continue
+
+            self._release(upstream)
+
+            # Retry on configured upstream statuses (e.g. 502/503/504).
+            if resp.status in config.retry_statuses and attempt < max_attempts - 1:
+                self._health.record_failure(str(upstream.url))
+                self._metrics.record_upstream_error()
+                last_status, last_timed_out = resp.status, False
+                continue
+
+            return self._build_response(
+                request=request,
+                upstream=upstream,
                 status=resp.status,
-                body=body,
-                headers=response_headers,
+                body=resp_body,
+                response_headers={
+                    k: v
+                    for k, v in resp.headers.items()
+                    if k.lower() not in HOP_BY_HOP_HEADERS
+                },
+                cache_key=cache_key,
+                request_id=request_id,
+                start=start,
             )
-            response.headers["X-Cache"] = "MISS"
-            response.headers["X-Upstream"] = str(upstream.url)
-            response.headers["X-Proxy-Latency-MS"] = str(
-                int((time.monotonic() - start) * 1000)
-            )
-            return response
-        except asyncio.TimeoutError:
-            return web.json_response({"error": "upstream request timed out"}, status=504)
-        except ClientError:
-            return web.json_response({"error": "bad gateway"}, status=502)
-        except Exception:  # noqa: BLE001 - gateway must never crash on bad upstream
-            return web.json_response({"error": "bad gateway"}, status=502)
-        finally:
-            # Track connection lifetime for least-connections balancing.
-            if isinstance(self._lb, LeastConnectionsLoadBalancer):
-                self._lb.release(upstream.url)
+
+        latency = time.monotonic() - start
+        if last_status == 0:
+            # Nothing was selected, or every selected upstream was excluded.
+            self._metrics.observe_request(503, latency)
+            return self._error(503, "no upstream available", request_id, latency)
+        status = 504 if last_timed_out else 502
+        self._metrics.observe_request(status, latency)
+        message = "upstream request timed out" if last_timed_out else "bad gateway"
+        return self._error(status, message, request_id, latency)
+
+    def _build_response(
+        self,
+        *,
+        request: web.Request,
+        upstream: Upstream,
+        status: int,
+        body: bytes,
+        response_headers: dict,
+        cache_key: Optional[str],
+        request_id: str,
+        start: float,
+    ) -> web.Response:
+        self._health.record_success(str(upstream.url))
+
+        # --- Cache store (cacheable GET responses only) ---
+        if (
+            cache_key is not None
+            and self._cache is not None
+            and status == 200
+            and request.method == "GET"
+        ):
+            cache_control = response_headers.get("Cache-Control", "")
+            if not any(
+                directive in cache_control
+                for directive in ("no-store", "private", "no-cache")
+            ):
+                entry = CacheEntry(
+                    status=status,
+                    headers=response_headers,
+                    body=body,
+                    expires_at=time.monotonic() + self._config.cache_ttl,
+                )
+                self._cache.set(cache_key, entry)
+
+        latency = time.monotonic() - start
+        self._metrics.observe_request(status, latency)
+
+        response = web.Response(status=status, body=body, headers=response_headers)
+        response.headers["X-Cache"] = "MISS"
+        response.headers["X-Upstream"] = str(upstream.url)
+        return self._tag(response, request_id, latency)
+
+    def _error(
+        self, status: int, message: str, request_id: str, latency: float
+    ) -> web.Response:
+        response = web.json_response(
+            {"error": message, "request_id": request_id}, status=status
+        )
+        return self._tag(response, request_id, latency)
 
     def _cached_response(self, entry: CacheEntry) -> web.Response:
         headers = {

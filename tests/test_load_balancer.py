@@ -7,6 +7,7 @@ from gateway.load_balancer import (
     LeastConnectionsLoadBalancer,
     RandomLoadBalancer,
     RoundRobinLoadBalancer,
+    WeightedRoundRobinLoadBalancer,
     build_load_balancer,
 )
 
@@ -39,8 +40,41 @@ def test_least_connections_picks_emptiest():
 
 
 def test_empty_upstreams_returns_none():
-    for lb in (RoundRobinLoadBalancer(), RandomLoadBalancer(), LeastConnectionsLoadBalancer()):
+    for lb in (
+        RoundRobinLoadBalancer(),
+        RandomLoadBalancer(),
+        LeastConnectionsLoadBalancer(),
+        WeightedRoundRobinLoadBalancer(),
+    ):
         assert lb.select([]) is None
+
+
+def test_weighted_round_robin_respects_weights():
+    weighted = [
+        Upstream("http://a:1", weight=3),
+        Upstream("http://b:2", weight=1),
+    ]
+    lb = WeightedRoundRobinLoadBalancer()
+    selected = [lb.select(weighted).url for _ in range(4)]
+    assert selected.count("http://a:1") == 3
+    assert selected.count("http://b:2") == 1
+
+
+def test_weighted_round_robin_spreads_smoothly():
+    weighted = [
+        Upstream("http://a:1", weight=2),
+        Upstream("http://b:2", weight=1),
+    ]
+    lb = WeightedRoundRobinLoadBalancer()
+    selected = [lb.select(weighted).url for _ in range(6)]
+    # Smooth WRR must not emit all of "a" before any "b".
+    assert selected[:3].count("http://b:2") >= 1
+
+
+def test_build_weighted_strategy():
+    assert isinstance(
+        build_load_balancer("weighted_round_robin"), WeightedRoundRobinLoadBalancer
+    )
 
 
 def test_build_load_balancer_unknown_strategy():

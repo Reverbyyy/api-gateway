@@ -41,6 +41,38 @@ class RandomLoadBalancer(LoadBalancer):
         return random.choice(upstreams)
 
 
+class WeightedRoundRobinLoadBalancer(LoadBalancer):
+    """Smooth weighted round-robin (nginx algorithm).
+
+    Distributes requests proportionally to each upstream's ``weight`` while
+    spreading them smoothly instead of in bursts. Falls back to an even
+    rotation when every weight is equal.
+    """
+
+    def __init__(self) -> None:
+        self._current: dict[str, int] = {}
+
+    def select(self, upstreams: List[Upstream]) -> Optional[Upstream]:
+        if not upstreams:
+            return None
+        if all(u.weight <= 0 for u in upstreams):
+            return upstreams[0]
+        total = 0
+        best: Optional[Upstream] = None
+        best_score = 0
+        for upstream in upstreams:
+            weight = max(1, upstream.weight)
+            total += weight
+            score = self._current.get(upstream.url, 0) + weight
+            self._current[upstream.url] = score
+            if best is None or score > best_score:
+                best, best_score = upstream, score
+        if best is None:  # defensive: non-empty list guarantees a pick
+            return upstreams[0]
+        self._current[best.url] = best_score - total
+        return best
+
+
 class LeastConnectionsLoadBalancer(LoadBalancer):
     """Route to the upstream with the fewest in-flight requests."""
 
@@ -64,6 +96,7 @@ def build_load_balancer(strategy: str) -> LoadBalancer:
         "round_robin": RoundRobinLoadBalancer,
         "random": RandomLoadBalancer,
         "least_connections": LeastConnectionsLoadBalancer,
+        "weighted_round_robin": WeightedRoundRobinLoadBalancer,
     }
     try:
         return strategies[strategy]()

@@ -57,6 +57,7 @@ build-backend = "setuptools.build_meta"
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 
 [tool.ruff]
@@ -67,10 +68,7 @@ src = ["."]
 [tool.ruff.lint]
 select = ["E", "F", "B", "I", "N", "C4", "UP", "PIE", "PERF", "RET", "SIM", "TID", "BLE", "TRY"]
 ignore = ["E501", "B008"]
-fixable = ["F", "I", "SIM", "TRY", "BLE"]
-
-[tool.ruff.lint.flake8-tidy-imports]
-banned-api = ["collections.OrderedDict"]
+fixable = ["F", "I", "SIM", "TRY", "BLE", "UP", "PERF", "C4", "RET"]
 
 [tool.ruff.format]
 preview = true

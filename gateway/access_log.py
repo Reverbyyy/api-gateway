@@ -27,12 +27,13 @@ def access_log_middleware(config: Config) -> web.Middleware:
         status = 500
         try:
             response = await handler(request)
-            status = response.status
-            return response
         except web.HTTPException as exc:
             # Normal aiohttp error responses (404, 405, 401 …) are still logged.
             status = exc.status
             raise
+        else:
+            status = response.status
+            return response
         finally:
             latency_ms = (time.monotonic() - start) * 1000.0
             log.info(

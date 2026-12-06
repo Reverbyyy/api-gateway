@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
-from typing import Optional
 
 from aiohttp import ClientError, ClientSession, ClientTimeout, web
 
@@ -32,7 +32,7 @@ async def _lifecycle_ctx(app: web.Application):
     """Own the shared client session and the optional health-probe task."""
     session = ClientSession()
     app[app_session_key] = session
-    probe_task: Optional[asyncio.Task] = None
+    probe_task: asyncio.Task | None = None
     if app[app_config_key].health_check_enabled:
         probe_task = asyncio.create_task(_health_probe_loop(app))
     try:
@@ -40,10 +40,8 @@ async def _lifecycle_ctx(app: web.Application):
     finally:
         if probe_task is not None:
             probe_task.cancel()
-            try:
+            with contextlib.suppress(asyncio.CancelledError):
                 await probe_task
-            except asyncio.CancelledError:
-                pass
         await session.close()
 
 
@@ -93,7 +91,7 @@ async def _metrics_handler(request: web.Request) -> web.Response:
     )
 
 
-def _admin_denied(request: web.Request, config: Config) -> Optional[web.Response]:
+def _admin_denied(request: web.Request, config: Config) -> web.Response | None:
     """Return a 403 response if the admin token is required but wrong."""
     if not config.admin_token:
         return None
@@ -102,17 +100,15 @@ def _admin_denied(request: web.Request, config: Config) -> Optional[web.Response
     return None
 
 
-def build_app(config: Optional[Config] = None) -> web.Application:
+def build_app(config: Config | None = None) -> web.Application:
     """Create and wire the aiohttp application."""
     config = config or Config()
 
-    throttler: Optional[Throttler] = None
+    throttler: Throttler | None = None
     if config.throttle_enabled:
-        throttler = Throttler(
-            requests=config.throttle_requests, window=config.throttle_window
-        )
+        throttler = Throttler(requests=config.throttle_requests, window=config.throttle_window)
 
-    cache: Optional[ResponseCache] = None
+    cache: ResponseCache | None = None
     if config.cache_enabled:
         cache = ResponseCache(ttl=config.cache_ttl, max_size=config.cache_max_size)
 
@@ -166,7 +162,7 @@ def _register_admin(app: web.Application, config: Config) -> None:
         denied = _admin_denied(request, config)
         if denied is not None:
             return denied
-        cache: Optional[ResponseCache] = request.app[app_cache_key]
+        cache: ResponseCache | None = request.app[app_cache_key]
         if cache is None:
             return web.json_response({"enabled": False})
         return web.json_response({"enabled": True, **cache.stats()})
@@ -175,7 +171,7 @@ def _register_admin(app: web.Application, config: Config) -> None:
         denied = _admin_denied(request, config)
         if denied is not None:
             return denied
-        cache: Optional[ResponseCache] = request.app[app_cache_key]
+        cache: ResponseCache | None = request.app[app_cache_key]
         if cache is not None:
             cache.clear()
         return web.json_response({"flushed": True})
@@ -185,13 +181,11 @@ def _register_admin(app: web.Application, config: Config) -> None:
         if denied is not None:
             return denied
         registry: HealthRegistry = request.app[app_health_key]
-        return web.json_response(
-            {
-                "enabled": registry.enabled,
-                "upstreams": registry.snapshot(),
-                "strategy": config.lb_strategy,
-            }
-        )
+        return web.json_response({
+            "enabled": registry.enabled,
+            "upstreams": registry.snapshot(),
+            "strategy": config.lb_strategy,
+        })
 
     app.router.add_get("/admin/cache", cache_stats)
     app.router.add_post("/admin/cache/flush", cache_flush)

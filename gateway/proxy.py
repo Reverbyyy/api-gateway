@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import time
 import uuid
-from typing import List, Optional
 
 from aiohttp import ClientError, ClientSession, ClientTimeout, web
 
@@ -12,31 +11,29 @@ from .cache import CacheEntry, ResponseCache
 from .config import Config, Upstream
 from .health import HealthRegistry
 from .load_balancer import LeastConnectionsLoadBalancer, LoadBalancer
+from .metrics import Metrics
 from .throttle import Throttler
-
 
 # Headers that must never be forwarded to or from an upstream (RFC 7230
 # hop-by-hop headers plus a few extras), because aiohttp manages them.
-HOP_BY_HOP_HEADERS = frozenset(
-    {
-        "connection",
-        "keep-alive",
-        "proxy-authenticate",
-        "proxy-authorization",
-        "te",
-        "trailers",
-        "transfer-encoding",
-        "upgrade",
-        "proxy-connection",
-        "http2-settings",
-        "content-length",
-    }
-)
+HOP_BY_HOP_HEADERS = frozenset({
+    "connection",
+    "keep-alive",
+    "proxy-authenticate",
+    "proxy-authorization",
+    "te",
+    "trailers",
+    "transfer-encoding",
+    "upgrade",
+    "proxy-connection",
+    "http2-settings",
+    "content-length",
+})
 
 
 def client_headers(
     request: web.Request,
-    request_id: Optional[str] = None,
+    request_id: str | None = None,
     request_id_header: str = "X-Request-ID",
 ) -> dict[str, str]:
     """Build the header map forwarded to the upstream server."""
@@ -69,8 +66,8 @@ class ProxyHandler:
         app: web.Application,
         config: Config,
         load_balancer: LoadBalancer,
-        cache: Optional[ResponseCache],
-        throttler: Optional[Throttler],
+        cache: ResponseCache | None,
+        throttler: Throttler | None,
     ) -> None:
         self._app = app
         self._config = config
@@ -92,9 +89,7 @@ class ProxyHandler:
             return incoming.strip()[:128] or uuid.uuid4().hex
         return uuid.uuid4().hex
 
-    def _select_upstream(
-        self, exclude: List[str], key: str = ""
-    ) -> Optional[Upstream]:
+    def _select_upstream(self, exclude: list[str], key: str = "") -> Upstream | None:
         """Pick a healthy upstream, preferring ones not already tried."""
         upstreams = self._config.upstreams
         if not upstreams:
@@ -117,7 +112,7 @@ class ProxyHandler:
         if delay > 0:
             await asyncio.sleep(delay)
 
-    def _release(self, upstream: Optional[Upstream]) -> None:
+    def _release(self, upstream: Upstream | None) -> None:
         if upstream is not None and isinstance(self._lb, LeastConnectionsLoadBalancer):
             self._lb.release(str(upstream.url))
 
@@ -130,9 +125,7 @@ class ProxyHandler:
 
     # -- request flow ----------------------------------------------------
 
-    def _rate_limit_headers(
-        self, key: str, retry_after: float = 0.0
-    ) -> dict[str, str]:
+    def _rate_limit_headers(self, key: str, retry_after: float = 0.0) -> dict[str, str]:
         """Build standard ``X-RateLimit-*`` headers for the current key."""
         if self._throttler is None:
             return {}
@@ -158,7 +151,7 @@ class ProxyHandler:
             throttle_headers = self._rate_limit_headers(key, retry_after)
             if not allowed:
                 self._metrics.observe_request(429, time.monotonic() - start)
-                response = web.json_response(
+                return web.json_response(
                     {"error": "rate limit exceeded", "request_id": request_id},
                     status=429,
                     headers={
@@ -167,32 +160,27 @@ class ProxyHandler:
                         **throttle_headers,
                     },
                 )
-                return response
 
         # --- 2. Cache lookup ---
-        cache_key: Optional[str] = None
+        cache_key: str | None = None
         if (
             self._cache is not None
             and self._config.cache_enabled
             and request.method in self._config.cacheable_methods
         ):
-            cache_key = self._cache.make_key(
-                request.method, str(request.url), request.headers
-            )
+            cache_key = self._cache.make_key(request.method, str(request.url), request.headers)
             entry = self._cache.get(cache_key)
             latency = time.monotonic() - start
             if entry is not None:
                 self._metrics.record_cache(True)
                 self._metrics.observe_request(entry.status, latency)
-                response = self._tag(
-                    self._cached_response(entry), request_id, latency
-                )
+                response = self._tag(self._cached_response(entry), request_id, latency)
                 response.headers.update(throttle_headers)
                 return response
             self._metrics.record_cache(False)
 
         # Buffer the body once so retried requests reuse the same payload.
-        body: Optional[bytes] = None
+        body: bytes | None = None
         if request.method not in ("GET", "HEAD"):
             body = await request.read()
 
@@ -204,9 +192,7 @@ class ProxyHandler:
             or request.remote
             or ""
         )
-        response = await self._forward(
-            request, request_id, body, headers, cache_key, start, sticky
-        )
+        response = await self._forward(request, request_id, body, headers, cache_key, start, sticky)
         response.headers.update(throttle_headers)
         return response
 
@@ -214,16 +200,16 @@ class ProxyHandler:
         self,
         request: web.Request,
         request_id: str,
-        body: Optional[bytes],
+        body: bytes | None,
         headers: dict[str, str],
-        cache_key: Optional[str],
+        cache_key: str | None,
         start: float,
         sticky_key: str = "",
     ) -> web.StreamResponse:
         config = self._config
         retryable = self._is_retryable(request.method)
         max_attempts = 1 + (config.retry_attempts if retryable else 0)
-        tried: List[str] = []
+        tried: list[str] = []
         last_status = 0
         last_timed_out = False
 
@@ -282,9 +268,7 @@ class ProxyHandler:
                 status=resp.status,
                 body=resp_body,
                 response_headers={
-                    k: v
-                    for k, v in resp.headers.items()
-                    if k.lower() not in HOP_BY_HOP_HEADERS
+                    k: v for k, v in resp.headers.items() if k.lower() not in HOP_BY_HOP_HEADERS
                 },
                 cache_key=cache_key,
                 request_id=request_id,
@@ -334,7 +318,7 @@ class ProxyHandler:
         status: int,
         body: bytes,
         response_headers: dict,
-        cache_key: Optional[str],
+        cache_key: str | None,
         request_id: str,
         start: float,
     ) -> web.Response:
@@ -346,9 +330,7 @@ class ProxyHandler:
         else:
             self._health.record_success(str(upstream.url))
 
-        has_set_cookie = any(
-            name.lower() == "set-cookie" for name in response_headers
-        )
+        has_set_cookie = any(name.lower() == "set-cookie" for name in response_headers)
 
         # --- Cache store (cacheable GET responses only) ---
         if (
@@ -364,8 +346,7 @@ class ProxyHandler:
                     cache_control = value
                     break
             if not any(
-                directive in cache_control
-                for directive in ("no-store", "private", "no-cache")
+                directive in cache_control for directive in ("no-store", "private", "no-cache")
             ):
                 entry = CacheEntry(
                     status=status,
@@ -383,20 +364,12 @@ class ProxyHandler:
         response.headers["X-Upstream"] = str(upstream.url)
         return self._tag(response, request_id, latency)
 
-    def _error(
-        self, status: int, message: str, request_id: str, latency: float
-    ) -> web.Response:
-        response = web.json_response(
-            {"error": message, "request_id": request_id}, status=status
-        )
+    def _error(self, status: int, message: str, request_id: str, latency: float) -> web.Response:
+        response = web.json_response({"error": message, "request_id": request_id}, status=status)
         return self._tag(response, request_id, latency)
 
     def _cached_response(self, entry: CacheEntry) -> web.Response:
-        headers = {
-            k: v
-            for k, v in entry.headers.items()
-            if k.lower() not in HOP_BY_HOP_HEADERS
-        }
+        headers = {k: v for k, v in entry.headers.items() if k.lower() not in HOP_BY_HOP_HEADERS}
         response = web.Response(status=entry.status, body=entry.body, headers=headers)
         response.headers["X-Cache"] = "HIT"
         response.headers["X-Upstream"] = "cache"

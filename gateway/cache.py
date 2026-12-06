@@ -3,7 +3,6 @@ from __future__ import annotations
 import hashlib
 import time
 from dataclasses import dataclass
-from typing import Optional
 
 from aiohttp.typedefs import LooseHeaders
 
@@ -55,7 +54,7 @@ class ResponseCache:
         payload = f"{method.upper()}|{url}|{'|'.join(vary)}"
         return hashlib.sha256(payload.encode()).hexdigest()
 
-    def get(self, key: str) -> Optional[CacheEntry]:
+    def get(self, key: str) -> CacheEntry | None:
         entry = self._store.get(key)
         if entry is None:
             return None

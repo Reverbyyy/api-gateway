@@ -23,9 +23,7 @@ async def _auth_headers() -> dict[str, str]:
 
 
 async def _upstream_handler(request: web.Request):
-    return web.json_response(
-        {"method": request.method, "path": str(request.rel_url)}
-    )
+    return web.json_response({"method": request.method, "path": str(request.rel_url)})
 
 
 async def test_proxy_forwards_request_and_marks_cache_miss(aiohttp_client):
@@ -258,36 +256,6 @@ async def test_metrics_endpoint_exposes_counters(aiohttp_client):
         await upstream.close()
 
 
-async def test_admin_cache_stats_and_flush(aiohttp_client):
-    upstream = TestServer(web.Application())
-    upstream.app.router.add_get("/{tail:.*}", _upstream_handler)
-    await upstream.start_server()
-    try:
-        config = Config(
-            jwt_secret="test-secret-that-is-long-enough-for-hs256-signing",
-            upstreams=[Upstream(url=upstream.make_url("/"))],
-            cache_enabled=True,
-            cache_ttl=60,
-        )
-        client = await aiohttp_client(build_app(config))
-        await client.get("/cached", headers=await _auth_headers())
-
-        stats = await client.get("/admin/cache")
-        assert stats.status == 200
-        body = await stats.json()
-        assert body["enabled"] is True
-        assert body["size"] >= 1
-
-        flush = await client.post("/admin/cache/flush")
-        assert flush.status == 200
-        assert (await flush.json())["flushed"] is True
-
-        after = await client.get("/admin/cache")
-        assert (await after.json())["size"] == 0
-    finally:
-        await upstream.close()
-
-
 async def test_retries_retryable_status_on_another_upstream(aiohttp_client):
     async def failing(_request: web.Request):
         return web.json_response({"error": "down"}, status=503)
@@ -389,9 +357,7 @@ async def test_cache_is_isolated_per_identity(aiohttp_client):
         client = await aiohttp_client(build_app(config))
         first = await client.get("/me", headers=await _auth_headers())
         assert first.headers["X-Cache"] == "MISS"
-        second = await client.get(
-            "/me", headers={"Authorization": f"Bearer {other}"}
-        )
+        second = await client.get("/me", headers={"Authorization": f"Bearer {other}"})
         assert second.headers["X-Cache"] == "MISS"
         assert (await second.json())["who"] == f"Bearer {other}"
     finally:

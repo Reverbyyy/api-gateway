@@ -73,9 +73,7 @@ def test_weighted_round_robin_spreads_smoothly():
 
 
 def test_build_weighted_strategy():
-    assert isinstance(
-        build_load_balancer("weighted_round_robin"), WeightedRoundRobinLoadBalancer
-    )
+    assert isinstance(build_load_balancer("weighted_round_robin"), WeightedRoundRobinLoadBalancer)
 
 
 def test_build_load_balancer_unknown_strategy():
@@ -101,6 +99,4 @@ def test_consistent_hash_returns_none_when_empty():
 
 
 def test_build_consistent_hash_strategy():
-    assert isinstance(
-        build_load_balancer("consistent_hash"), ConsistentHashLoadBalancer
-    )
+    assert isinstance(build_load_balancer("consistent_hash"), ConsistentHashLoadBalancer)

@@ -3,7 +3,6 @@ from __future__ import annotations
 import hashlib
 import random
 from abc import ABC, abstractmethod
-from typing import List, Optional
 
 from .config import Upstream
 
@@ -12,16 +11,14 @@ class LoadBalancer(ABC):
     """Select an upstream server for each proxied request."""
 
     @abstractmethod
-    def select(
-        self, upstreams: List[Upstream], key: str = ""
-    ) -> Optional[Upstream]:
+    def select(self, upstreams: list[Upstream], key: str = "") -> Upstream | None:
         """Pick one upstream from *upstreams*, or ``None`` if the list is empty.
 
         *key* is an optional stickiness hint (for example the client address)
         used by hash-based strategies; other strategies ignore it.
         """
 
-    def release(self, url: str) -> None:
+    def release(self, url: str) -> None:  # noqa: B027 - optional hook
         """Called after a proxied request finishes (default: no-op)."""
 
 
@@ -31,9 +28,7 @@ class RoundRobinLoadBalancer(LoadBalancer):
     def __init__(self) -> None:
         self._index = 0
 
-    def select(
-        self, upstreams: List[Upstream], key: str = ""
-    ) -> Optional[Upstream]:
+    def select(self, upstreams: list[Upstream], key: str = "") -> Upstream | None:
         if not upstreams:
             return None
         upstream = upstreams[self._index % len(upstreams)]
@@ -44,9 +39,7 @@ class RoundRobinLoadBalancer(LoadBalancer):
 class RandomLoadBalancer(LoadBalancer):
     """Pick a uniformly random upstream for every request."""
 
-    def select(
-        self, upstreams: List[Upstream], key: str = ""
-    ) -> Optional[Upstream]:
+    def select(self, upstreams: list[Upstream], key: str = "") -> Upstream | None:
         if not upstreams:
             return None
         return random.choice(upstreams)
@@ -63,15 +56,13 @@ class WeightedRoundRobinLoadBalancer(LoadBalancer):
     def __init__(self) -> None:
         self._current: dict[str, int] = {}
 
-    def select(
-        self, upstreams: List[Upstream], key: str = ""
-    ) -> Optional[Upstream]:
+    def select(self, upstreams: list[Upstream], key: str = "") -> Upstream | None:
         if not upstreams:
             return None
         if all(u.weight <= 0 for u in upstreams):
             return upstreams[0]
         total = 0
-        best: Optional[Upstream] = None
+        best: Upstream | None = None
         best_score = 0
         for upstream in upstreams:
             weight = max(1, upstream.weight)
@@ -92,9 +83,7 @@ class LeastConnectionsLoadBalancer(LoadBalancer):
     def __init__(self) -> None:
         self._connections: dict[str, int] = {}
 
-    def select(
-        self, upstreams: List[Upstream], key: str = ""
-    ) -> Optional[Upstream]:
+    def select(self, upstreams: list[Upstream], key: str = "") -> Upstream | None:
         if not upstreams:
             return None
         upstream = min(upstreams, key=lambda u: self._connections.get(u.url, 0))
@@ -126,17 +115,17 @@ class ConsistentHashLoadBalancer(LoadBalancer):
         digest = hashlib.blake2b(value.encode(), digest_size=8).digest()
         return int.from_bytes(digest, "big")
 
-    def _ring(self, upstreams: List[Upstream]) -> list[tuple[int, Upstream]]:
+    def _ring(self, upstreams: list[Upstream]) -> list[tuple[int, Upstream]]:
         ring: list[tuple[int, Upstream]] = []
         for upstream in upstreams:
-            for replica in range(self.replicas):
-                ring.append((self._hash(f"{upstream.url}#{replica}"), upstream))
+            ring.extend(
+                (self._hash(f"{upstream.url}#{replica}"), upstream)
+                for replica in range(self.replicas)
+            )
         ring.sort(key=lambda item: item[0])
         return ring
 
-    def select(
-        self, upstreams: List[Upstream], key: str = ""
-    ) -> Optional[Upstream]:
+    def select(self, upstreams: list[Upstream], key: str = "") -> Upstream | None:
         if not upstreams:
             return None
         ring = self._ring(upstreams)
@@ -147,6 +136,13 @@ class ConsistentHashLoadBalancer(LoadBalancer):
         return ring[0][1]
 
 
+class UnknownStrategyError(ValueError):
+    """Raised when the configured load-balancing strategy is not supported."""
+
+    def __init__(self, strategy: str) -> None:
+        super().__init__(f"Unknown load balancing strategy: {strategy}")
+
+
 def build_load_balancer(strategy: str) -> LoadBalancer:
     strategies = {
         "round_robin": RoundRobinLoadBalancer,
@@ -155,7 +151,7 @@ def build_load_balancer(strategy: str) -> LoadBalancer:
         "weighted_round_robin": WeightedRoundRobinLoadBalancer,
         "consistent_hash": ConsistentHashLoadBalancer,
     }
-    try:
-        return strategies[strategy]()
-    except KeyError as exc:
-        raise ValueError(f"Unknown load balancing strategy: {strategy}") from exc
+    factory = strategies.get(strategy)
+    if factory is None:
+        raise UnknownStrategyError(strategy)
+    return factory()

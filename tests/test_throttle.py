@@ -53,4 +53,3 @@ def test_allow_prunes_automatically():
     throttler.allow("a")
     throttler.allow("b")  # the second call triggers prune
     assert len(throttler) == 0
-

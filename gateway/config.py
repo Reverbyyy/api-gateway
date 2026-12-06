@@ -2,10 +2,9 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
-from typing import List
 
 
-def _env_list(name: str, default: List[str]) -> List[str]:
+def _env_list(name: str, default: list[str]) -> list[str]:
     """Parse a comma-separated environment variable into a list of strings."""
     raw = os.getenv(name)
     if not raw:
@@ -32,26 +31,24 @@ class Config:
 
     host: str = "0.0.0.0"
     port: int = 8080
-    upstreams: List[Upstream] = field(
-        default_factory=lambda: [Upstream("http://127.0.0.1:9001")]
-    )
+    upstreams: list[Upstream] = field(default_factory=lambda: [Upstream("http://127.0.0.1:9001")])
     lb_strategy: str = "round_robin"  # round_robin | random | least_connections | weighted_round_robin | consistent_hash
     jwt_secret: str = field(
         default_factory=lambda: os.getenv("JWT_SECRET", "change-me-in-production")
     )
     jwt_algorithm: str = "HS256"
     jwt_required: bool = True
-    jwt_exempt_paths: List[str] = field(
+    jwt_exempt_paths: list[str] = field(
         default_factory=lambda: _env_list(
             "JWT_EXEMPT_PATHS", ["/health", "/ready", "/docs", "/metrics", "/admin/"]
         )
     )
     cache_enabled: bool = True
-    cache_ttl: int = 60            # seconds (ceiling for upstream max-age)
-    cache_max_size: int = 1000     # max cached responses (LRU eviction)
+    cache_ttl: int = 60  # seconds (ceiling for upstream max-age)
+    cache_max_size: int = 1000  # max cached responses (LRU eviction)
     cache_respect_max_age: bool = True  # honour upstream Cache-Control: max-age
     throttle_enabled: bool = True
-    throttle_requests: int = 100   # requests per window
+    throttle_requests: int = 100  # requests per window
     throttle_window: float = 60.0  # window in seconds
     throttle_key_header: str = "X-API-Key"
     request_timeout: float = 30.0
@@ -66,19 +63,17 @@ class Config:
 
     # --- admin surface ---
     admin_enabled: bool = True
-    admin_token: str = field(
-        default_factory=lambda: os.getenv("ADMIN_TOKEN", "")
-    )
+    admin_token: str = field(default_factory=lambda: os.getenv("ADMIN_TOKEN", ""))
 
     # --- retries ---
-    retry_attempts: int = 0          # extra attempts after the first (0 = off)
-    retry_backoff: float = 0.1       # base seconds, doubled each attempt
+    retry_attempts: int = 0  # extra attempts after the first (0 = off)
+    retry_backoff: float = 0.1  # base seconds, doubled each attempt
     retry_methods: tuple = ("GET", "HEAD", "OPTIONS")
     retry_statuses: tuple = (502, 503, 504)
 
     # --- resilience ---
     circuit_breaker_enabled: bool = True
-    circuit_breaker_threshold: int = 5      # consecutive failures before opening
+    circuit_breaker_threshold: int = 5  # consecutive failures before opening
     circuit_breaker_cooldown: float = 30.0  # seconds before a half-open probe
 
     # --- active health checks ---
@@ -110,8 +105,7 @@ class Config:
             cache_enabled=os.getenv("CACHE_ENABLED", "true").lower() == "true",
             cache_ttl=int(os.getenv("CACHE_TTL", "60")),
             cache_max_size=int(os.getenv("CACHE_MAX_SIZE", "1000")),
-            cache_respect_max_age=os.getenv("CACHE_RESPECT_MAX_AGE", "true").lower()
-            == "true",
+            cache_respect_max_age=os.getenv("CACHE_RESPECT_MAX_AGE", "true").lower() == "true",
             throttle_enabled=os.getenv("THROTTLE_ENABLED", "true").lower() == "true",
             throttle_requests=int(os.getenv("THROTTLE_REQUESTS", "100")),
             throttle_window=float(os.getenv("THROTTLE_WINDOW", "60")),
@@ -124,20 +118,14 @@ class Config:
             admin_token=os.getenv("ADMIN_TOKEN", ""),
             retry_attempts=int(os.getenv("RETRY_ATTEMPTS", "0")),
             retry_backoff=float(os.getenv("RETRY_BACKOFF", "0.1")),
-            retry_methods=tuple(
-                _env_list("RETRY_METHODS", ["GET", "HEAD", "OPTIONS"])
-            ),
+            retry_methods=tuple(_env_list("RETRY_METHODS", ["GET", "HEAD", "OPTIONS"])),
             retry_statuses=tuple(
                 int(item) for item in _env_list("RETRY_STATUSES", ["502", "503", "504"])
             ),
-            circuit_breaker_enabled=os.getenv("CIRCUIT_BREAKER_ENABLED", "true").lower()
-            == "true",
+            circuit_breaker_enabled=os.getenv("CIRCUIT_BREAKER_ENABLED", "true").lower() == "true",
             circuit_breaker_threshold=int(os.getenv("CIRCUIT_BREAKER_THRESHOLD", "5")),
-            circuit_breaker_cooldown=float(
-                os.getenv("CIRCUIT_BREAKER_COOLDOWN", "30")
-            ),
-            health_check_enabled=os.getenv("HEALTH_CHECK_ENABLED", "false").lower()
-            == "true",
+            circuit_breaker_cooldown=float(os.getenv("CIRCUIT_BREAKER_COOLDOWN", "30")),
+            health_check_enabled=os.getenv("HEALTH_CHECK_ENABLED", "false").lower() == "true",
             health_check_interval=float(os.getenv("HEALTH_CHECK_INTERVAL", "10")),
             health_check_path=os.getenv("HEALTH_CHECK_PATH", "/health"),
             health_check_timeout=float(os.getenv("HEALTH_CHECK_TIMEOUT", "3")),

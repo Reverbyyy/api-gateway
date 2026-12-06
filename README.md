@@ -1,13 +1,13 @@
 # api-gateway
 
-> Async HTTP reverse proxy / API gateway with load balancing, response caching, JWT authentication, and rate limiting.
+> Async HTTP reverse proxy / API gateway with load balancing, response caching, JWT authentication, rate limiting, retries, and circuit breaking.
 
 [![CI](https://github.com/Reverbyyy/api-gateway/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Reverbyyy/api-gateway/actions/workflows/ci.yml)
 [![PyPI](https://badge.fury.io/py/api-gateway.svg)](https://pypi.org/project/api-gateway/)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Code style: ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
-[![Tests: 17 passing](https://img.shields.io/badge/tests-17%20passing-brightgreen.svg)](https://github.com/Reverbyyy/api-gateway/actions)
+[![Tests: 52 passing](https://img.shields.io/badge/tests-52%20passing-brightgreen.svg)](https://github.com/Reverbyyy/api-gateway/actions)
 
 ---
 
@@ -15,11 +15,14 @@
 
 | Feature | Description |
 |---------|-------------|
-| ⚖️ **Load balancing** | Round-robin, least-connections, or random selection across multiple upstreams |
-| 🗄️ **Response caching** | In-memory TTL cache with LRU eviction for cacheable GET responses |
+| ⚖️ **Load balancing** | Round-robin, smooth weighted round-robin, least-connections, random, and consistent-hash (sticky) selection |
+| 🗄️ **Response caching** | TTL + LRU cache for cacheable GETs, honouring upstream `Cache-Control: max-age`, skipping `Set-Cookie` responses |
 | 🔐 **JWT authentication** | `Authorization: Bearer <token>` validation with configurable exempt paths |
-| 🚦 **Request throttling** | Per-client token bucket rate limiting (keyed by API key or client IP) |
-| 🛡️ **Resilience** | Timeouts, 502/504 error mapping, `X-Forwarded-*` headers |
+| 🚦 **Request throttling** | Per-client token bucket rate limiting with standard `X-RateLimit-*` response headers |
+| 🛡️ **Resilience** | Per-upstream circuit breaker, health-aware routing, retries with exponential backoff, timeouts, 502/504 mapping |
+| 🩺 **Health probes** | Optional background checks against each upstream's health endpoint |
+| 📊 **Observability** | Prometheus-style `/metrics`, access logging, and `X-Request-ID` propagation |
+| 🧰 **Admin API** | Cache stats/flush and upstream health snapshots behind an optional admin token |
 
 ---
 
@@ -66,13 +69,46 @@ curl -i http://localhost:8080/api/users \
 ## 🏗️ Architecture
 
 ```
-Client ──► Gateway ──┬─► Upstream A (round-robin)
+Client ──► Gateway ──┬─► Upstream A
                      ├─► Upstream B
                      └─► Upstream C
 
 Middleware (outer → inner):
-  Throttling → JWT Auth → Proxy Handler (cache → balance → forward)
+  Access log → JWT auth → Proxy handler
+                             ├─ throttle
+                             ├─ cache lookup
+                             ├─ circuit breaker / health-aware selection
+                             ├─ load balancer (+ retries with backoff)
+                             └─ forward / cache store
 ```
+
+---
+
+## 🔌 Endpoints
+
+| Path | Methods | Auth | Purpose |
+|------|---------|------|---------|
+| `/health` | GET | exempt | Liveness probe |
+| `/ready` | GET | exempt | Readiness: 503 when no upstream is available |
+| `/metrics` | GET | exempt | Prometheus text exposition |
+| `/admin/cache` | GET | exempt + admin token | Cache statistics |
+| `/admin/cache/flush` | POST | exempt + admin token | Clear the response cache |
+| `/admin/upstreams` | GET | exempt + admin token | Circuit-breaker/health snapshot |
+| `/{tail:.*}` | * | JWT | Reverse proxy catch-all |
+
+Admin routes require `X-Admin-Token: <ADMIN_TOKEN>` when `ADMIN_TOKEN` is set.
+
+### Response headers added by the gateway
+
+| Header | Meaning |
+|--------|---------|
+| `X-Request-ID` | Gateway request id (propagated upstream and echoed back) |
+| `X-Cache` | `HIT` when served from cache, `MISS` otherwise |
+| `X-Upstream` | Selected upstream URL, or `cache` on a hit |
+| `X-Proxy-Latency-MS` | Gateway processing time in milliseconds |
+| `X-RateLimit-Limit` / `-Remaining` / `-Reset` | Token bucket state for the client |
+| `X-Forwarded-For` / `-Proto` / `-Host` | Forwarded client context |
+| `Via` | `1.1 api-gateway` |
 
 ---
 
@@ -85,20 +121,74 @@ All settings are configurable via environment variables:
 | `HOST` | `0.0.0.0` | Bind address |
 | `PORT` | `8080` | Bind port |
 | `UPSTREAMS` | `http://127.0.0.1:9001` | Comma-separated backend URLs |
-| `LB_STRATEGY` | `round_robin` | `round_robin`, `least_connections`, or `random` |
+| `LB_STRATEGY` | `round_robin` | `round_robin`, `weighted_round_robin`, `least_connections`, `random`, `consistent_hash` |
 | `JWT_SECRET` | `change-me-in-production` | HMAC secret for token validation |
 | `JWT_ALGORITHM` | `HS256` | JWT algorithm |
 | `JWT_REQUIRED` | `true` | Enforce authentication globally |
-| `JWT_EXEMPT_PATHS` | `/health,/ready,/docs` | Paths that skip auth |
+| `JWT_EXEMPT_PATHS` | `/health,/ready,/docs,/metrics,/admin/` | Paths that skip auth |
 | `CACHE_ENABLED` | `true` | Enable response caching |
-| `CACHE_TTL` | `60` | Cache TTL in seconds |
+| `CACHE_TTL` | `60` | Cache TTL ceiling in seconds |
 | `CACHE_MAX_SIZE` | `1000` | Max cached responses (LRU eviction) |
+| `CACHE_RESPECT_MAX_AGE` | `true` | Honour upstream `Cache-Control: max-age` |
 | `THROTTLE_ENABLED` | `true` | Enable rate limiting |
 | `THROTTLE_REQUESTS` | `100` | Requests per window |
 | `THROTTLE_WINDOW` | `60` | Window in seconds |
 | `THROTTLE_KEY_HEADER` | `X-API-Key` | Header used to identify clients |
 | `REQUEST_TIMEOUT` | `30` | Upstream timeout (seconds) |
+| `REQUEST_ID_HEADER` | `X-Request-ID` | Header used to propagate request ids |
+| `METRICS_ENABLED` | `true` | Serve `/metrics` |
+| `ACCESS_LOG_ENABLED` | `true` | Log one line per request |
+| `ADMIN_ENABLED` | `true` | Register admin routes |
+| `ADMIN_TOKEN` | *(empty)* | Require `X-Admin-Token` on admin routes when set |
+| `RETRY_ATTEMPTS` | `0` | Extra attempts after the first (0 = disabled) |
+| `RETRY_BACKOFF` | `0.1` | Base backoff seconds, doubled each attempt |
+| `RETRY_METHODS` | `GET,HEAD,OPTIONS` | Methods eligible for retries |
+| `RETRY_STATUSES` | `502,503,504` | Upstream statuses that trigger a retry |
+| `CIRCUIT_BREAKER_ENABLED` | `true` | Open circuits for failing upstreams |
+| `CIRCUIT_BREAKER_THRESHOLD` | `5` | Consecutive failures before opening |
+| `CIRCUIT_BREAKER_COOLDOWN` | `30` | Seconds before a half-open probe |
+| `HEALTH_CHECK_ENABLED` | `false` | Run background health probes |
+| `HEALTH_CHECK_INTERVAL` | `10` | Seconds between probe rounds |
+| `HEALTH_CHECK_PATH` | `/health` | Path polled on each upstream |
+| `HEALTH_CHECK_TIMEOUT` | `3` | Per-probe timeout (seconds) |
 | `LOG_LEVEL` | `INFO` | Logging level |
+
+### Load balancing strategies
+
+| Strategy | Behaviour |
+|----------|-----------|
+| `round_robin` | Even rotation across upstreams |
+| `weighted_round_robin` | Smooth weighted rotation honouring `Upstream.weight` |
+| `least_connections` | Fewest in-flight requests wins |
+| `random` | Uniform random choice |
+| `consistent_hash` | Sticky selection by client identity/IP; minimal remapping when upstreams change |
+
+### Resilience model
+
+- Transport/timeout failures are mapped to `502`/`504`.
+- `5xx` responses and connection errors feed the per-upstream circuit breaker.
+- Open circuits are skipped; after the cooldown a half-open probe is allowed.
+- Retries use exponential backoff and exclude already-tried upstreams when an
+  alternative is healthy.
+- `/ready` returns `503` when every upstream circuit is open.
+
+---
+
+## 📊 Metrics & admin examples
+
+```bash
+curl -s http://localhost:8080/metrics
+
+curl -s http://localhost:8080/admin/cache
+curl -s -X POST http://localhost:8080/admin/cache/flush
+curl -s http://localhost:8080/admin/upstreams
+```
+
+When `ADMIN_TOKEN` is set:
+
+```bash
+curl -s http://localhost:8080/admin/cache -H "X-Admin-Token: $ADMIN_TOKEN"
+```
 
 ---
 
@@ -117,14 +207,15 @@ The gateway is available at `http://localhost:8080`, proxying to the sample upst
 Use the provided `Makefile` for common tasks:
 
 ```bash
-make install   # install package + dev dependencies
-make lint      # run ruff lint
-make format    # auto-format code
-make test      # run pytest suite
-make ci        # run lint + format check + tests
-make run       # start the gateway
+make install       # install package + dev dependencies
+make lint          # run ruff lint
+make format        # auto-format code
+make format-check  # verify formatting
+make test          # run pytest suite
+make ci            # run lint + format check + tests
+make run           # start the gateway
 make run-upstream  # start the sample upstream
-make clean     # remove cache and build artifacts
+make clean         # remove cache and build artifacts
 ```
 
 Or run commands directly:
@@ -144,7 +235,7 @@ ruff format gateway tests
 pytest
 ```
 
-**17 tests passing** across auth, cache, load balancing, proxy, and throttle modules.
+**52 tests passing** across auth, cache, load balancing, health/circuit breaking, metrics, proxy, retries, and throttle modules.
 
 CI runs on every push and pull request across Python 3.9–3.13 via GitHub Actions.
 
@@ -170,12 +261,11 @@ curl -i http://localhost:8080/api/users \
 ```bash
 # Cache miss → upstream
 curl -i http://localhost:8080/api/data
-
 # Cache hit → served from gateway cache
 curl -i http://localhost:8080/api/data
 ```
 
-Responses include `X-Cache`, `X-Upstream`, and `X-Proxy-Latency-MS` headers.
+Responses include `X-Cache`, `X-Upstream`, `X-Proxy-Latency-MS`, and `X-Request-ID`.
 
 ---
 

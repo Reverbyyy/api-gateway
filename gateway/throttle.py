@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import time
-from typing import Optional
 
 
 class TokenBucket:
@@ -97,9 +96,7 @@ class Throttler:
 
         Returns the number of buckets removed.
         """
-        stale = [
-            key for key, bucket in self._buckets.items() if bucket.idle_for > max_idle
-        ]
+        stale = [key for key, bucket in self._buckets.items() if bucket.idle_for > max_idle]
         for key in stale:
             del self._buckets[key]
         return len(stale)

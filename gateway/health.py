@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import enum
 import time
-from typing import Dict, Iterable, Optional
+from collections.abc import Iterable
 
 
 class CircuitState(str, enum.Enum):
@@ -73,10 +73,10 @@ class HealthRegistry:
         enabled: bool = True,
     ) -> None:
         self.enabled = enabled
-        self._breakers: Dict[str, CircuitBreaker] = {
+        self._breakers: dict[str, CircuitBreaker] = {
             url: CircuitBreaker(threshold=threshold, cooldown=cooldown) for url in urls
         }
-        self._active: Dict[str, bool] = {url: True for url in urls}
+        self._active: dict[str, bool] = dict.fromkeys(urls, True)
 
     def is_available(self, url: str) -> bool:
         """Return True if *url* is actively healthy and its circuit allows traffic."""
@@ -109,9 +109,9 @@ class HealthRegistry:
             if breaker is not None and breaker.state is not CircuitState.CLOSED:
                 breaker.record_success()
 
-    def snapshot(self) -> Dict[str, dict]:
+    def snapshot(self) -> dict[str, dict]:
         """Return a JSON-serialisable view of upstream health."""
-        result: Dict[str, dict] = {}
+        result: dict[str, dict] = {}
         for url, breaker in self._breakers.items():
             result[url] = {
                 "active": self._active.get(url, True),

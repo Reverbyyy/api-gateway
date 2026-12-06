@@ -37,7 +37,7 @@ def jwt_middleware(config: Config) -> web.Middleware:
                 {"error": "missing or invalid Authorization header"}, status=401
             )
 
-        token = authorization[len("Bearer "):].strip()
+        token = authorization[len("Bearer ") :].strip()
         try:
             payload: dict[str, Any] = jwt.decode(
                 token,

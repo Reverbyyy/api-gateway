@@ -2,8 +2,6 @@ from __future__ import annotations
 
 import time
 
-import pytest
-
 from gateway.cache import CacheEntry, ResponseCache
 
 
@@ -51,7 +49,6 @@ def test_cache_key_separates_authorization():
 def test_cache_key_stable_for_same_authorization():
     cache = ResponseCache(ttl=60, max_size=10)
     url = "http://gateway/x"
-    assert cache.make_key(
+    assert cache.make_key("GET", url, {"Authorization": "Bearer same"}) == cache.make_key(
         "GET", url, {"Authorization": "Bearer same"}
-    ) == cache.make_key("GET", url, {"Authorization": "Bearer same"})
-
+    )

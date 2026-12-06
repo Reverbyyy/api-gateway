@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from aiohttp import web, ClientSession
+from aiohttp import ClientSession, web
 
 from .cache import ResponseCache
 from .config import Config

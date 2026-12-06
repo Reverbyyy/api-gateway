@@ -22,6 +22,7 @@ make ci     # lint + format check + full suite
 | C4 | Admin guard | `tests/test_capabilities.py::test_admin_token_guards_routes_without_jwt` | Admin routes are JWT-exempt but require the configured `X-Admin-Token` |
 | C5 | Failover and readiness | `tests/test_proxy.py::test_retry_recovers_on_secondary_upstream`, `test_ready_reflects_upstream_health` | Retry reaches a healthy upstream; readiness flips to 503 when all circuits open |
 | C6 | Observability | `tests/test_proxy.py::test_metrics_endpoint_exposes_prometheus_text`, `test_rate_limit_headers_present` | `/metrics` exposes counters; proxied responses carry rate-limit headers |
+| C7 | Throttle identity | `tests/test_capabilities.py::test_throttle_identity_binds_to_verified_jwt` | Rotating `X-API-Key` does not reset a JWT principal's budget; two principals sharing an API key get separate budgets |
 
 ## Regression eval
 
@@ -35,14 +36,25 @@ and throttle modules.
 |------|----------|------------------|------------|-------------|
 | 2026-12-07 | baseline `4c4b3c4` | C2 failed: `key-b` received `X-Cache: HIT` with `key-a`'s body | 52 original tests passed | clean |
 | 2026-12-07 | after cache-identity fix | 4 passed | 58 passed | clean |
+| 2026-12-07 | after throttle-identity fix | 5 passed | 59 passed | clean |
 
-**Delta:** +6 tests (4 capability evals, 2 cache-key unit tests) and one
-cross-identity cache leak closed.
+**Delta:** +7 tests (5 capability evals and 2 cache-key unit tests), one
+cross-identity cache leak closed, and one client-controlled throttle bypass
+closed.
 
-**Failure signature (pre-fix):** with JWT disabled, a request from `key-b`
-received `X-Cache: HIT` and the body cached for `key-a`, because the cache key
-only hashed `Authorization`. The fix folds the configured client identity into
-the key.
+**Failure signature (cache, pre-fix):** with JWT disabled, a request from
+`key-b` received `X-Cache: HIT` and the body cached for `key-a`, because the
+cache key only hashed `Authorization`. The fix folds the configured client
+identity into the key.
+
+**Failure signature (throttle, pre-fix):** a caller with a valid JWT rotated
+`X-API-Key` on every request and received `200` each time with
+`X-RateLimit-Remaining: 1`, because the bucket was keyed on the header instead
+of the verified principal. The fix prefers the JWT `iss:sub` and uses one
+identity for throttling, cache keys, and stickiness.
+
+The reasoning and dated external evidence behind the next eval candidates are
+recorded in [`RESEARCH.md`](RESEARCH.md).
 
 ## Adding an eval
 

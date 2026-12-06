@@ -103,7 +103,8 @@ Do not spend review time on formatting or import order; `ruff` enforces those.
 - Protected routes require a valid JWT unless explicitly exempt.
 - Exempt paths are exactly the configured set; do not widen defaults casually.
 - Cached responses are scoped by method, URL, content negotiation, and client
-  identity (`Authorization`, or the configured API-key header when JWT is off).
+  identity (`Authorization`, or the configured API-key header when no bearer
+  token is present).
 - Throttling is per client key and returns `X-RateLimit-*` plus `Retry-After`
   on 429.
 - Retries apply only to configured idempotent methods and statuses.

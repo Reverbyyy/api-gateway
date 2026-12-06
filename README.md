@@ -16,7 +16,7 @@
 | Feature | Description |
 |---------|-------------|
 | ⚖️ **Load balancing** | Round-robin, smooth weighted round-robin, least-connections, random, and consistent-hash (sticky) selection |
-| 🗄️ **Response caching** | TTL + LRU cache for cacheable GETs, honouring upstream `Cache-Control: max-age`, skipping `Set-Cookie` responses |
+| 🗄️ **Response caching** | TTL + LRU cache for cacheable GETs, scoped by client identity (`Authorization` or the configured API-key header), honouring upstream `Cache-Control: max-age`, skipping `Set-Cookie` responses |
 | 🔐 **JWT authentication** | `Authorization: Bearer <token>` validation with configurable exempt paths |
 | 🚦 **Request throttling** | Per-client token bucket rate limiting with standard `X-RateLimit-*` response headers |
 | 🛡️ **Resilience** | Per-upstream circuit breaker, health-aware routing, retries with exponential backoff, timeouts, 502/504 mapping |
@@ -133,7 +133,7 @@ All settings are configurable via environment variables:
 | `THROTTLE_ENABLED` | `true` | Enable rate limiting |
 | `THROTTLE_REQUESTS` | `100` | Requests per window |
 | `THROTTLE_WINDOW` | `60` | Window in seconds |
-| `THROTTLE_KEY_HEADER` | `X-API-Key` | Header used to identify clients |
+| `THROTTLE_KEY_HEADER` | `X-API-Key` | Header used to identify clients; also scopes cached responses when no bearer token is present |
 | `REQUEST_TIMEOUT` | `30` | Upstream timeout (seconds) |
 | `REQUEST_ID_HEADER` | `X-Request-ID` | Header used to propagate request ids |
 | `METRICS_ENABLED` | `true` | Serve `/metrics` |
@@ -212,6 +212,7 @@ make lint          # run ruff lint
 make format        # auto-format code
 make format-check  # verify formatting
 make test          # run pytest suite
+make eval          # run capability evals
 make ci            # run lint + format check + tests
 make run           # start the gateway
 make run-upstream  # start the sample upstream
@@ -232,12 +233,15 @@ ruff format gateway tests
 ## 🧪 Testing
 
 ```bash
-pytest
+pytest -m capability -v   # end-to-end capability evals
+pytest                    # full regression suite
 ```
 
-**52 tests passing** across auth, cache, load balancing, health/circuit breaking, metrics, proxy, retries, and throttle modules.
+**58 tests passing**: 54 module tests plus 4 end-to-end capability evals covering auth boundaries, cache isolation, throttling, and the admin guard. See [`EVALS.md`](EVALS.md) for the catalog and baseline.
 
-CI runs on every push and pull request across Python 3.9–3.13 via GitHub Actions.
+CI runs the capability evals and the full suite on every push and pull request across Python 3.9–3.13 via GitHub Actions.
+
+Agent contributors should read [`AGENTS.md`](AGENTS.md) before changing code.
 
 ---
 

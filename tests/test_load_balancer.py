@@ -4,6 +4,7 @@ import pytest
 
 from gateway.config import Upstream
 from gateway.load_balancer import (
+    ConsistentHashLoadBalancer,
     LeastConnectionsLoadBalancer,
     RandomLoadBalancer,
     RoundRobinLoadBalancer,
@@ -80,3 +81,26 @@ def test_build_weighted_strategy():
 def test_build_load_balancer_unknown_strategy():
     with pytest.raises(ValueError):
         build_load_balancer("not-a-strategy")
+
+
+def test_consistent_hash_is_sticky_per_key():
+    lb = ConsistentHashLoadBalancer()
+    first = lb.select(UPSTREAMS, key="client-42")
+    for _ in range(20):
+        assert lb.select(UPSTREAMS, key="client-42") == first
+
+
+def test_consistent_hash_spreads_distinct_keys():
+    lb = ConsistentHashLoadBalancer()
+    picked = {lb.select(UPSTREAMS, key=f"client-{i}").url for i in range(200)}
+    assert len(picked) > 1
+
+
+def test_consistent_hash_returns_none_when_empty():
+    assert ConsistentHashLoadBalancer().select([], key="x") is None
+
+
+def test_build_consistent_hash_strategy():
+    assert isinstance(
+        build_load_balancer("consistent_hash"), ConsistentHashLoadBalancer
+    )

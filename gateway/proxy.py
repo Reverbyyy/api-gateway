@@ -92,7 +92,9 @@ class ProxyHandler:
             return incoming.strip()[:128] or uuid.uuid4().hex
         return uuid.uuid4().hex
 
-    def _select_upstream(self, exclude: List[str]) -> Optional[Upstream]:
+    def _select_upstream(
+        self, exclude: List[str], key: str = ""
+    ) -> Optional[Upstream]:
         """Pick a healthy upstream, preferring ones not already tried."""
         upstreams = self._config.upstreams
         if not upstreams:
@@ -104,7 +106,7 @@ class ProxyHandler:
                 # Every circuit is open: do not hammer failing backends.
                 return None
             candidates = healthy
-        return self._lb.select(candidates)
+        return self._lb.select(candidates, key)
 
     def _is_retryable(self, method: str) -> bool:
         allowed = {m.upper() for m in self._config.retry_methods}
@@ -128,9 +130,22 @@ class ProxyHandler:
 
     # -- request flow ----------------------------------------------------
 
+    def _rate_limit_headers(
+        self, key: str, retry_after: float = 0.0
+    ) -> dict[str, str]:
+        """Build standard ``X-RateLimit-*`` headers for the current key."""
+        if self._throttler is None:
+            return {}
+        return {
+            "X-RateLimit-Limit": str(self._throttler.capacity),
+            "X-RateLimit-Remaining": str(self._throttler.remaining(key)),
+            "X-RateLimit-Reset": str(max(0, int(retry_after))),
+        }
+
     async def handle(self, request: web.Request) -> web.StreamResponse:
         start = time.monotonic()
         request_id = self._resolve_request_id(request)
+        throttle_headers: dict[str, str] = {}
 
         # --- 1. Throttling (fail fast before auth/upstream work) ---
         if self._throttler is not None and self._config.throttle_enabled:
@@ -140,6 +155,7 @@ class ProxyHandler:
                 or "anonymous"
             )
             allowed, retry_after = self._throttler.allow(key)
+            throttle_headers = self._rate_limit_headers(key, retry_after)
             if not allowed:
                 self._metrics.observe_request(429, time.monotonic() - start)
                 response = web.json_response(
@@ -148,6 +164,7 @@ class ProxyHandler:
                     headers={
                         "Retry-After": str(max(1, int(retry_after) + 1)),
                         self._config.request_id_header: request_id,
+                        **throttle_headers,
                     },
                 )
                 return response
@@ -167,7 +184,11 @@ class ProxyHandler:
             if entry is not None:
                 self._metrics.record_cache(True)
                 self._metrics.observe_request(entry.status, latency)
-                return self._tag(self._cached_response(entry), request_id, latency)
+                response = self._tag(
+                    self._cached_response(entry), request_id, latency
+                )
+                response.headers.update(throttle_headers)
+                return response
             self._metrics.record_cache(False)
 
         # Buffer the body once so retried requests reuse the same payload.
@@ -176,7 +197,18 @@ class ProxyHandler:
             body = await request.read()
 
         headers = client_headers(request, request_id, self._config.request_id_header)
-        return await self._forward(request, request_id, body, headers, cache_key, start)
+        # Sticky key for consistent-hash balancing: identity first, then IP.
+        sticky = (
+            request.headers.get("Authorization")
+            or request.headers.get(self._config.throttle_key_header)
+            or request.remote
+            or ""
+        )
+        response = await self._forward(
+            request, request_id, body, headers, cache_key, start, sticky
+        )
+        response.headers.update(throttle_headers)
+        return response
 
     async def _forward(
         self,
@@ -186,6 +218,7 @@ class ProxyHandler:
         headers: dict[str, str],
         cache_key: Optional[str],
         start: float,
+        sticky_key: str = "",
     ) -> web.StreamResponse:
         config = self._config
         retryable = self._is_retryable(request.method)
@@ -199,7 +232,7 @@ class ProxyHandler:
                 self._metrics.record_retry()
                 await self._backoff(attempt - 1)
 
-            upstream = self._select_upstream(exclude=tried)
+            upstream = self._select_upstream(exclude=tried, key=sticky_key)
             if upstream is None:
                 break
             tried.append(str(upstream.url))
@@ -268,6 +301,31 @@ class ProxyHandler:
         message = "upstream request timed out" if last_timed_out else "bad gateway"
         return self._error(status, message, request_id, latency)
 
+    def _cache_ttl(self, response_headers: dict) -> float:
+        """Freshness lifetime: upstream ``max-age`` capped by configured TTL."""
+        default = float(self._config.cache_ttl)
+        if not getattr(self._config, "cache_respect_max_age", True):
+            return default
+        control = ""
+        for name, value in response_headers.items():
+            if name.lower() == "cache-control":
+                control = value
+                break
+        if not control:
+            return default
+        for part in control.split(","):
+            directive = part.strip().lower()
+            if not directive.startswith("max-age="):
+                continue
+            try:
+                max_age = int(directive.split("=", 1)[1].strip().strip('"'))
+            except ValueError:
+                return default
+            if max_age <= 0:
+                return default
+            return float(min(max_age, default)) if default > 0 else float(max_age)
+        return default
+
     def _build_response(
         self,
         *,
@@ -280,7 +338,17 @@ class ProxyHandler:
         request_id: str,
         start: float,
     ) -> web.Response:
-        self._health.record_success(str(upstream.url))
+        # A 5xx means the upstream is unhealthy even when the status is not
+        # retryable; feed it to the circuit breaker instead of closing it.
+        if status >= 500:
+            self._health.record_failure(str(upstream.url))
+            self._metrics.record_upstream_error()
+        else:
+            self._health.record_success(str(upstream.url))
+
+        has_set_cookie = any(
+            name.lower() == "set-cookie" for name in response_headers
+        )
 
         # --- Cache store (cacheable GET responses only) ---
         if (
@@ -288,8 +356,13 @@ class ProxyHandler:
             and self._cache is not None
             and status == 200
             and request.method == "GET"
+            and not has_set_cookie
         ):
-            cache_control = response_headers.get("Cache-Control", "")
+            cache_control = ""
+            for name, value in response_headers.items():
+                if name.lower() == "cache-control":
+                    cache_control = value
+                    break
             if not any(
                 directive in cache_control
                 for directive in ("no-store", "private", "no-cache")
@@ -298,7 +371,7 @@ class ProxyHandler:
                     status=status,
                     headers=response_headers,
                     body=body,
-                    expires_at=time.monotonic() + self._config.cache_ttl,
+                    expires_at=time.monotonic() + self._cache_ttl(response_headers),
                 )
                 self._cache.set(cache_key, entry)
 

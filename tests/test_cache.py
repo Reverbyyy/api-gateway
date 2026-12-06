@@ -35,3 +35,23 @@ def test_lru_eviction():
     assert cache.get("a") is None
     assert cache.get("b") is not None
     assert cache.get("c") is not None
+
+
+def test_cache_key_separates_authorization():
+    cache = ResponseCache(ttl=60, max_size=10)
+    url = "http://gateway/private"
+    key_a = cache.make_key("GET", url, {"Authorization": "Bearer user-a"})
+    key_b = cache.make_key("GET", url, {"Authorization": "Bearer user-b"})
+    anonymous = cache.make_key("GET", url, {})
+    assert key_a != key_b
+    assert key_a != anonymous
+    assert key_b != anonymous
+
+
+def test_cache_key_stable_for_same_authorization():
+    cache = ResponseCache(ttl=60, max_size=10)
+    url = "http://gateway/x"
+    assert cache.make_key(
+        "GET", url, {"Authorization": "Bearer same"}
+    ) == cache.make_key("GET", url, {"Authorization": "Bearer same"})
+

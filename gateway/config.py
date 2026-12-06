@@ -35,7 +35,7 @@ class Config:
     upstreams: List[Upstream] = field(
         default_factory=lambda: [Upstream("http://127.0.0.1:9001")]
     )
-    lb_strategy: str = "round_robin"  # round_robin | least_connections | random
+    lb_strategy: str = "round_robin"  # round_robin | random | least_connections | weighted_round_robin | consistent_hash
     jwt_secret: str = field(
         default_factory=lambda: os.getenv("JWT_SECRET", "change-me-in-production")
     )
@@ -47,8 +47,9 @@ class Config:
         )
     )
     cache_enabled: bool = True
-    cache_ttl: int = 60            # seconds
+    cache_ttl: int = 60            # seconds (ceiling for upstream max-age)
     cache_max_size: int = 1000     # max cached responses (LRU eviction)
+    cache_respect_max_age: bool = True  # honour upstream Cache-Control: max-age
     throttle_enabled: bool = True
     throttle_requests: int = 100   # requests per window
     throttle_window: float = 60.0  # window in seconds
@@ -61,6 +62,7 @@ class Config:
 
     # --- observability ---
     metrics_enabled: bool = True
+    access_log_enabled: bool = True
 
     # --- admin surface ---
     admin_enabled: bool = True
@@ -108,6 +110,8 @@ class Config:
             cache_enabled=os.getenv("CACHE_ENABLED", "true").lower() == "true",
             cache_ttl=int(os.getenv("CACHE_TTL", "60")),
             cache_max_size=int(os.getenv("CACHE_MAX_SIZE", "1000")),
+            cache_respect_max_age=os.getenv("CACHE_RESPECT_MAX_AGE", "true").lower()
+            == "true",
             throttle_enabled=os.getenv("THROTTLE_ENABLED", "true").lower() == "true",
             throttle_requests=int(os.getenv("THROTTLE_REQUESTS", "100")),
             throttle_window=float(os.getenv("THROTTLE_WINDOW", "60")),
@@ -115,6 +119,7 @@ class Config:
             request_timeout=float(os.getenv("REQUEST_TIMEOUT", "30")),
             request_id_header=os.getenv("REQUEST_ID_HEADER", "X-Request-ID"),
             metrics_enabled=os.getenv("METRICS_ENABLED", "true").lower() == "true",
+            access_log_enabled=os.getenv("ACCESS_LOG_ENABLED", "true").lower() == "true",
             admin_enabled=os.getenv("ADMIN_ENABLED", "true").lower() == "true",
             admin_token=os.getenv("ADMIN_TOKEN", ""),
             retry_attempts=int(os.getenv("RETRY_ATTEMPTS", "0")),

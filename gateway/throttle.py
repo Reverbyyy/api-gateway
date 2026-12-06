@@ -39,6 +39,12 @@ class TokenBucket:
         return max(0.0, (1.0 - self._tokens) / self.rate)
 
     @property
+    def remaining(self) -> float:
+        """Tokens currently available, including refill since the last call."""
+        now = time.monotonic()
+        return min(self.capacity, self._tokens + (now - self._last) * self.rate)
+
+    @property
     def idle_for(self) -> float:
         return time.monotonic() - self._touched
 
@@ -47,12 +53,26 @@ class Throttler:
     """Per-client-key token bucket throttler.
 
     The client key is typically an API key or the client IP address.
+
+    ``allow`` opportunistically prunes idle buckets so a long-lived process
+    cannot accumulate one bucket per client forever: every ``prune_every``
+    calls, buckets untouched for ``max_idle`` seconds are dropped.
     """
 
-    def __init__(self, requests: int, window: float) -> None:
+    def __init__(
+        self,
+        requests: int,
+        window: float,
+        prune_every: int = 256,
+        max_idle: float = 300.0,
+    ) -> None:
         self.rate = requests / window
         self.capacity = requests
+        self.window = window
+        self.prune_every = max(1, prune_every)
+        self.max_idle = max_idle
         self._buckets: dict[str, TokenBucket] = {}
+        self._calls = 0
 
     def allow(self, key: str) -> tuple[bool, float]:
         bucket = self._buckets.get(key)
@@ -60,10 +80,29 @@ class Throttler:
             bucket = TokenBucket(rate=self.rate, capacity=self.capacity)
             self._buckets[key] = bucket
         allowed = bucket.consume(1)
+        self._calls += 1
+        if self._calls % self.prune_every == 0:
+            self.prune(self.max_idle)
         return allowed, bucket.retry_after()
 
-    def prune(self, max_idle: float = 300.0) -> None:
-        """Drop buckets for clients that have been idle for *max_idle* seconds."""
-        stale = [key for key, bucket in self._buckets.items() if bucket.idle_for > max_idle]
+    def remaining(self, key: str) -> int:
+        """Tokens left for *key* right now (full capacity if never seen)."""
+        bucket = self._buckets.get(key)
+        if bucket is None:
+            return self.capacity
+        return max(0, int(bucket.remaining))
+
+    def prune(self, max_idle: float = 300.0) -> int:
+        """Drop buckets for clients idle longer than *max_idle* seconds.
+
+        Returns the number of buckets removed.
+        """
+        stale = [
+            key for key, bucket in self._buckets.items() if bucket.idle_for > max_idle
+        ]
         for key in stale:
             del self._buckets[key]
+        return len(stale)
+
+    def __len__(self) -> int:
+        return len(self._buckets)

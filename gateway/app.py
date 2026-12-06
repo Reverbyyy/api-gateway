@@ -15,6 +15,7 @@ from ._keys import (
     app_session_key,
     app_throttler_key,
 )
+from .access_log import access_log_middleware
 from .auth import jwt_middleware
 from .cache import ResponseCache
 from .config import Config
@@ -68,6 +69,21 @@ async def _health(_request: web.Request):
     return web.json_response({"status": "ok"})
 
 
+async def _ready(request: web.Request):
+    """Readiness: 200 only when at least one upstream can take traffic."""
+    config: Config = request.app[app_config_key]
+    health: HealthRegistry = request.app[app_health_key]
+    upstreams = [str(u.url) for u in config.upstreams]
+    available = [url for url in upstreams if health.is_available(url)]
+    healthy = bool(available)
+    body = {
+        "status": "ready" if healthy else "unavailable",
+        "upstreams_total": len(upstreams),
+        "upstreams_available": len(available),
+    }
+    return web.json_response(body, status=200 if healthy else 503)
+
+
 async def _metrics_handler(request: web.Request) -> web.Response:
     metrics: Metrics = request.app[app_metrics_key]
     return web.Response(
@@ -108,7 +124,11 @@ def build_app(config: Optional[Config] = None) -> web.Application:
         enabled=config.circuit_breaker_enabled,
     )
 
-    app = web.Application(middlewares=[jwt_middleware(config)])
+    middlewares: list = []
+    if config.access_log_enabled:
+        middlewares.append(access_log_middleware(config))
+    middlewares.append(jwt_middleware(config))
+    app = web.Application(middlewares=middlewares)
     app[app_config_key] = config
     app[app_throttler_key] = throttler
     app[app_cache_key] = cache
@@ -128,7 +148,7 @@ def build_app(config: Optional[Config] = None) -> web.Application:
 
     # Health/readiness are exempt from auth via jwt_middleware's exempt list.
     app.router.add_get("/health", _health)
-    app.router.add_get("/ready", _health)
+    app.router.add_get("/ready", _ready)
     if config.metrics_enabled:
         app.router.add_get("/metrics", _metrics_handler)
     if config.admin_enabled:

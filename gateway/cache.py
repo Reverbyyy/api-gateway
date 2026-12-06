@@ -39,13 +39,19 @@ class ResponseCache:
         """Build a deterministic cache key from request properties.
 
         Only a small set of request headers that can vary the response
-        (e.g. ``Accept-Encoding``) participate in the key.
+        (e.g. ``Accept-Encoding``) participate in the key. The
+        ``Authorization`` header is folded in as a digest so responses for
+        one identity can never be served to another.
         """
         vary = []
         for name in ("Accept-Encoding", "Accept-Language"):
             value = headers.get(name)
             if value:
                 vary.append(f"{name}:{value}")
+        authorization = headers.get("Authorization")
+        if authorization:
+            digest = hashlib.sha256(authorization.encode()).hexdigest()
+            vary.append(f"Authorization:{digest}")
         payload = f"{method.upper()}|{url}|{'|'.join(vary)}"
         return hashlib.sha256(payload.encode()).hexdigest()
 

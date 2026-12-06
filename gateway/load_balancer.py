@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import random
 from abc import ABC, abstractmethod
 from typing import List, Optional
@@ -11,8 +12,14 @@ class LoadBalancer(ABC):
     """Select an upstream server for each proxied request."""
 
     @abstractmethod
-    def select(self, upstreams: List[Upstream]) -> Optional[Upstream]:
-        """Pick one upstream from *upstreams*, or ``None`` if the list is empty."""
+    def select(
+        self, upstreams: List[Upstream], key: str = ""
+    ) -> Optional[Upstream]:
+        """Pick one upstream from *upstreams*, or ``None`` if the list is empty.
+
+        *key* is an optional stickiness hint (for example the client address)
+        used by hash-based strategies; other strategies ignore it.
+        """
 
     def release(self, url: str) -> None:
         """Called after a proxied request finishes (default: no-op)."""
@@ -24,7 +31,9 @@ class RoundRobinLoadBalancer(LoadBalancer):
     def __init__(self) -> None:
         self._index = 0
 
-    def select(self, upstreams: List[Upstream]) -> Optional[Upstream]:
+    def select(
+        self, upstreams: List[Upstream], key: str = ""
+    ) -> Optional[Upstream]:
         if not upstreams:
             return None
         upstream = upstreams[self._index % len(upstreams)]
@@ -35,7 +44,9 @@ class RoundRobinLoadBalancer(LoadBalancer):
 class RandomLoadBalancer(LoadBalancer):
     """Pick a uniformly random upstream for every request."""
 
-    def select(self, upstreams: List[Upstream]) -> Optional[Upstream]:
+    def select(
+        self, upstreams: List[Upstream], key: str = ""
+    ) -> Optional[Upstream]:
         if not upstreams:
             return None
         return random.choice(upstreams)
@@ -52,7 +63,9 @@ class WeightedRoundRobinLoadBalancer(LoadBalancer):
     def __init__(self) -> None:
         self._current: dict[str, int] = {}
 
-    def select(self, upstreams: List[Upstream]) -> Optional[Upstream]:
+    def select(
+        self, upstreams: List[Upstream], key: str = ""
+    ) -> Optional[Upstream]:
         if not upstreams:
             return None
         if all(u.weight <= 0 for u in upstreams):
@@ -79,7 +92,9 @@ class LeastConnectionsLoadBalancer(LoadBalancer):
     def __init__(self) -> None:
         self._connections: dict[str, int] = {}
 
-    def select(self, upstreams: List[Upstream]) -> Optional[Upstream]:
+    def select(
+        self, upstreams: List[Upstream], key: str = ""
+    ) -> Optional[Upstream]:
         if not upstreams:
             return None
         upstream = min(upstreams, key=lambda u: self._connections.get(u.url, 0))
@@ -90,6 +105,47 @@ class LeastConnectionsLoadBalancer(LoadBalancer):
         if url in self._connections:
             self._connections[url] = max(0, self._connections[url] - 1)
 
+    def __len__(self) -> int:
+        return sum(self._connections.values())
+
+
+class ConsistentHashLoadBalancer(LoadBalancer):
+    """Consistent-hash ring with virtual nodes.
+
+    The same *key* (client address, API key, session id) maps to the same
+    upstream while the ring is stable, which keeps a client pinned to one
+    backend for cache locality. Adding or removing an upstream only remaps
+    the keys that land on that segment.
+    """
+
+    def __init__(self, replicas: int = 128) -> None:
+        self.replicas = max(1, replicas)
+
+    @staticmethod
+    def _hash(value: str) -> int:
+        digest = hashlib.blake2b(value.encode(), digest_size=8).digest()
+        return int.from_bytes(digest, "big")
+
+    def _ring(self, upstreams: List[Upstream]) -> list[tuple[int, Upstream]]:
+        ring: list[tuple[int, Upstream]] = []
+        for upstream in upstreams:
+            for replica in range(self.replicas):
+                ring.append((self._hash(f"{upstream.url}#{replica}"), upstream))
+        ring.sort(key=lambda item: item[0])
+        return ring
+
+    def select(
+        self, upstreams: List[Upstream], key: str = ""
+    ) -> Optional[Upstream]:
+        if not upstreams:
+            return None
+        ring = self._ring(upstreams)
+        target = self._hash(key or "default")
+        for position, upstream in ring:
+            if position >= target:
+                return upstream
+        return ring[0][1]
+
 
 def build_load_balancer(strategy: str) -> LoadBalancer:
     strategies = {
@@ -97,6 +153,7 @@ def build_load_balancer(strategy: str) -> LoadBalancer:
         "random": RandomLoadBalancer,
         "least_connections": LeastConnectionsLoadBalancer,
         "weighted_round_robin": WeightedRoundRobinLoadBalancer,
+        "consistent_hash": ConsistentHashLoadBalancer,
     }
     try:
         return strategies[strategy]()

@@ -7,7 +7,7 @@
 [![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Code style: ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
-[![Tests: 52 passing](https://img.shields.io/badge/tests-52%20passing-brightgreen.svg)](https://github.com/Reverbyyy/api-gateway/actions)
+[![Tests: 59 passing](https://img.shields.io/badge/tests-59%20passing-brightgreen.svg)](https://github.com/Reverbyyy/api-gateway/actions)
 
 ---
 
@@ -16,9 +16,9 @@
 | Feature | Description |
 |---------|-------------|
 | ⚖️ **Load balancing** | Round-robin, smooth weighted round-robin, least-connections, random, and consistent-hash (sticky) selection |
-| 🗄️ **Response caching** | TTL + LRU cache for cacheable GETs, scoped by client identity (`Authorization` or the configured API-key header), honouring upstream `Cache-Control: max-age`, skipping `Set-Cookie` responses |
+| 🗄️ **Response caching** | TTL + LRU cache for cacheable GETs, scoped by verified JWT subject or client identity, honouring upstream `Cache-Control: max-age`, skipping `Set-Cookie` responses |
 | 🔐 **JWT authentication** | `Authorization: Bearer <token>` validation with configurable exempt paths |
-| 🚦 **Request throttling** | Per-client token bucket rate limiting with standard `X-RateLimit-*` response headers |
+| 🚦 **Request throttling** | Per-client token bucket keyed by verified JWT subject (falling back to API key or IP), with standard `X-RateLimit-*` response headers |
 | 🛡️ **Resilience** | Per-upstream circuit breaker, health-aware routing, retries with exponential backoff, timeouts, 502/504 mapping |
 | 🩺 **Health probes** | Optional background checks against each upstream's health endpoint |
 | 📊 **Observability** | Prometheus-style `/metrics`, access logging, and `X-Request-ID` propagation |
@@ -133,7 +133,7 @@ All settings are configurable via environment variables:
 | `THROTTLE_ENABLED` | `true` | Enable rate limiting |
 | `THROTTLE_REQUESTS` | `100` | Requests per window |
 | `THROTTLE_WINDOW` | `60` | Window in seconds |
-| `THROTTLE_KEY_HEADER` | `X-API-Key` | Header used to identify clients; also scopes cached responses when no bearer token is present |
+| `THROTTLE_KEY_HEADER` | `X-API-Key` | Fallback client identity when no verified JWT subject is present; also scopes cached responses |
 | `REQUEST_TIMEOUT` | `30` | Upstream timeout (seconds) |
 | `REQUEST_ID_HEADER` | `X-Request-ID` | Header used to propagate request ids |
 | `METRICS_ENABLED` | `true` | Serve `/metrics` |
@@ -237,7 +237,7 @@ pytest -m capability -v   # end-to-end capability evals
 pytest                    # full regression suite
 ```
 
-**58 tests passing**: 54 module tests plus 4 end-to-end capability evals covering auth boundaries, cache isolation, throttling, and the admin guard. See [`EVALS.md`](EVALS.md) for the catalog and baseline.
+**59 tests passing**: 54 module tests plus 5 end-to-end capability evals covering auth boundaries, cache isolation, throttling, throttle identity, and the admin guard. See [`EVALS.md`](EVALS.md) for the catalog and baseline, and [`RESEARCH.md`](RESEARCH.md) for the dated comparison of current gateway practice and ranked next moves.
 
 CI runs the capability evals and the full suite on every push and pull request across Python 3.9–3.13 via GitHub Actions.
 

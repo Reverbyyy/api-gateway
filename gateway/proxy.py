@@ -7,6 +7,7 @@ import uuid
 from aiohttp import ClientError, ClientSession, ClientTimeout, web
 
 from ._keys import app_health_key, app_metrics_key, app_session_key
+from .auth import request_user_key
 from .cache import CacheEntry, ResponseCache
 from .config import Config, Upstream
 from .health import HealthRegistry
@@ -125,6 +126,32 @@ class ProxyHandler:
 
     # -- request flow ----------------------------------------------------
 
+    def _client_identity(self, request: web.Request) -> str:
+        """Return the identity used for throttling, cache keys, and stickiness.
+
+        A verified JWT subject wins because the client cannot rotate it
+        without obtaining a new token. The API-key header is only a fallback
+        for deployments without JWT authentication; otherwise a caller could
+        dodge its budget by changing a header it controls.
+        """
+        user = request.get(request_user_key)
+        if isinstance(user, dict):
+            subject = user.get("sub")
+            if isinstance(subject, str) and subject:
+                issuer = user.get("iss")
+                principal = f"{issuer}:{subject}" if isinstance(issuer, str) and issuer else subject
+                return f"jwt:{principal}"
+
+        authorization = request.headers.get("Authorization")
+        if authorization:
+            return f"authorization:{authorization}"
+
+        api_key = request.headers.get(self._config.throttle_key_header)
+        if api_key:
+            return f"api-key:{api_key}"
+
+        return f"ip:{request.remote or 'anonymous'}"
+
     def _rate_limit_headers(self, key: str, retry_after: float = 0.0) -> dict[str, str]:
         """Build standard ``X-RateLimit-*`` headers for the current key."""
         if self._throttler is None:
@@ -139,14 +166,11 @@ class ProxyHandler:
         start = time.monotonic()
         request_id = self._resolve_request_id(request)
         throttle_headers: dict[str, str] = {}
+        identity = self._client_identity(request)
 
         # --- 1. Throttling (fail fast before auth/upstream work) ---
         if self._throttler is not None and self._config.throttle_enabled:
-            key = (
-                request.headers.get(self._config.throttle_key_header)
-                or request.remote
-                or "anonymous"
-            )
+            key = identity
             allowed, retry_after = self._throttler.allow(key)
             throttle_headers = self._rate_limit_headers(key, retry_after)
             if not allowed:
@@ -162,13 +186,8 @@ class ProxyHandler:
                 )
 
         # --- 2. Cache lookup ---
-        # Cache isolation follows the same explicit identity used for sticky
-        # balancing: bearer token first, then the configured API-key header.
-        identity = (
-            request.headers.get("Authorization")
-            or request.headers.get(self._config.throttle_key_header)
-            or ""
-        )
+        # Cache isolation uses the same identity as throttling and sticky
+        # balancing, so a client cannot change one path without the others.
         cache_key: str | None = None
         if (
             self._cache is not None
@@ -194,9 +213,10 @@ class ProxyHandler:
             body = await request.read()
 
         headers = client_headers(request, request_id, self._config.request_id_header)
-        # Sticky key for consistent-hash balancing: identity first, then IP.
-        sticky = identity or request.remote or ""
-        response = await self._forward(request, request_id, body, headers, cache_key, start, sticky)
+        # Sticky key for consistent-hash balancing: same identity as above.
+        response = await self._forward(
+            request, request_id, body, headers, cache_key, start, identity
+        )
         response.headers.update(throttle_headers)
         return response
 

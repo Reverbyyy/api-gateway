@@ -8,6 +8,7 @@ before changing code.
 
 - `README.md` — behavior, configuration, and endpoints.
 - `EVALS.md` — capability and regression eval catalog.
+- `RESEARCH.md` — dated external evidence and ranked next moves.
 - `CONTRIBUTING.md` — branch, commit, PR, and release conventions.
 - `DESIGN.md` — visual system for the future control plane.
 

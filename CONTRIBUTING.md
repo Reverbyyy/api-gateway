@@ -57,7 +57,7 @@ git checkout -b feature/your-feature-name
 ### 4. Make your changes
 
 Keep the change focused on one feature or fix. Add tests for new behavior and
-update the README, `DESIGN.md`, or docstrings when the contract changes.
+update the README, `DESIGN.md`, `RESEARCH.md`, or docstrings when the contract changes.
 
 ### 5. Run the checks
 
